@@ -16,8 +16,8 @@ MySQL
 
 Sensores suportados:
 - DHT11
-- HC-SR04
 - MFRC522
+- Led
 '''
 
 import json
