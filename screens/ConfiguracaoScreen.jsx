@@ -248,6 +248,9 @@ export default function ConfiguracoesScreen({ navigation }) {
 
   const modoEscuro = modo === "escuro";
 
+  const borda = cores.borda;
+  const texto = cores.texto;
+  const textoSecundario = cores.textoSecundario;
   return (
     <View
       style={[
@@ -839,7 +842,7 @@ export default function ConfiguracoesScreen({ navigation }) {
             style={[
               styles.modal,
               {
-                backgroundColor:cores.card,
+                backgroundColor: cores.card,
               },
             ]}
           >

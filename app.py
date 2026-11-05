@@ -3,6 +3,9 @@ from flask import Flask, render_template, request, redirect, url_for, flash, ses
 # importação para conexão com banco
 from core.database import Database
 
+from mqtt_manager import mqtt_manager
+from database import leituras
+
 # importações das classes
 from models.cliente import Cliente 
 from models.fornecedor import Fornecedor
@@ -15,8 +18,14 @@ from models.pedido_saida import PedidoSaida
 from models.sensor import Sensor
 from models.configuracao import Configuracao
 
+# importação de cors
+from flask_cors import CORS
+
 # limpar nome de arquivos enviados por upload
 from werkzeug.utils import secure_filename
+
+#chatbot
+from chatbot.respostas import gerar_resposta
 
 # importação para o banco
 import mysql.connector
@@ -29,12 +38,95 @@ import os
 
 app = Flask(__name__)
 app.secret_key = "chave_secreta"
+CORS(app)
+
+mqtt_manager.start()
 
 def to_int(value, default=0):
     try:
         return int(value)
     except (TypeError, ValueError):
-        return default
+        return default    
+    
+# --- FUNÇÃO AUXILIAR DE BANCO DADOS PARA LEITURAS ---
+def leituras(limite=20):
+    try:
+        conn = obter_conexao()
+        cursor = conn.cursor(dictionary=True)
+        
+        query = """
+            SELECT id, device_id, sensor, temperatura, rfid_uid,
+                   DATE_FORMAT(timestamp, '%H:%i:%s') as horario
+            FROM leituras
+            ORDER BY timestamp DESC
+            LIMIT %s
+        """
+        cursor.execute(query, (limite,))
+        resultados = cursor.fetchall()
+        
+        cursor.close()
+        conn.close()
+
+        # Inverte para ordem cronológica (antigo -> recente)
+        lista_ordenada = list(reversed(resultados))
+
+        # Calcula o estado dos LEDs com base na temperatura ideal
+        TEMP_MIN = 2.0
+        TEMP_MAX = 8.0
+
+        for item in lista_ordenada:
+            temp = item.get('temperatura')
+            if temp is not None and TEMP_MIN <= temp <= TEMP_MAX:
+                item['led1'] = 1  # LED Verde LIGADO (Temperatura OK)
+                item['led2'] = 0  # LED Vermelho DESLIGADO
+            else:
+                item['led1'] = 0  # LED Verde DESLIGADO
+                item['led2'] = 1  # LED Vermelho LIGADO (Alerta Crítico)
+
+        return lista_ordenada
+    except Exception as e:
+        print(f"[ERRO BANCO]: {e}")
+        return []
+
+# --- ROTA PARA RECEBER LEITURA DA ESP32 ---
+@app.route('/api/receber-leitura', methods=['POST'])
+def receber_leitura():
+    try:
+        dados = request.get_json()
+        
+        device_id = dados.get('device_id', 'ESP32_FARMACIA')
+        sensor = dados.get('sensor', 'DHT11')
+        temperatura = dados.get('temperatura')
+        rfid_uid = dados.get('rfid_uid', None)
+
+        conn = obter_conexao()
+        cursor = conn.cursor()
+        
+        query = """
+            INSERT INTO leituras (device_id, sensor, temperatura, rfid_uid, timestamp)
+            VALUES (%s, %s, %s, %s, NOW())
+        """
+        cursor.execute(query, (device_id, sensor, temperatura, rfid_uid))
+        conn.commit()
+        
+        cursor.close()
+        conn.close()
+
+        return jsonify({"status": "sucesso"}), 201
+
+    except Exception as e:
+        print(f"[ERRO BANCO ESP32]: {e}")
+        return jsonify({"erro": str(e)}), 500
+
+# --- ROTA API PARA O GRÁFICO ---
+@app.route('/api/dados-grafico', methods=['GET'])
+def obter_dados_grafico():
+    try:
+        dados = leituras(limite=20)
+        return jsonify(dados), 200
+    except Exception as e:
+        return jsonify({"erro": str(e)}), 500
+
     
 # --- LANDINGPAGE ---
 @app.route("/")
@@ -432,6 +524,12 @@ def api_funcionario(funcionario_id):
 
 
 # --- ROTAS DE PEDIDOS ---
+def verificar_estoque(quantidade=0):
+    if quantidade > 0:
+        return "Estoque disponível"
+    else:
+        return "Estoque indisponível"
+
 @app.route("/pedidos")
 def menu_pedidos():
     return render_template("escolha_movimentacao.html")
@@ -483,7 +581,7 @@ def salvar_movimentacao_entrada():
         novo_entrada = PedidoEntrada(**dados_movimentacao)
         novo_entrada.insert()
 
-        verificar_estoque()
+        resultado_estoque = verificar_estoque(1)
 
         flash("Movimentação de entrada salva com sucesso!", "success") # Use "success" para o Bootstrap entender
         return redirect(url_for("nova_entrada"))
@@ -508,33 +606,57 @@ def nova_saida():
         produtos=todos_produtos,
         funcionarios=todos_funcionarios,
         pedido_saida=historico_saidas,
-        estoques=todos_estoques        
+        estoques=todos_estoques    
     )
 
 @app.route("/salvar_movimentacao_saida", methods=["POST"])
 def salvar_movimentacao_saida():
     try:
-        data_hora = request.form.get("data")  
+        data_hora = request.form.get("data")
+
+        estoque_id = to_int(request.form.get("estoque_id"))
+
+        # Verifica se o estoque foi selecionado
+        if not estoque_id:
+            flash("Selecione um estoque válido!", "danger")
+            return redirect(url_for("nova_saida"))
+
+        # Verifica se o estoque existe no banco
+        estoque_existente = Estoque.find_by_id(estoque_id)
+
+        if not estoque_existente:
+            flash("Estoque não encontrado!", "danger")
+            return redirect(url_for("nova_saida"))
 
         dados_movimentacao = {
             "data_hora": data_hora,
-            "cliente_id": to_int(request.form.get("cliente_id")), 
+            "cliente_id": to_int(request.form.get("cliente_id")),
             "status_pedido": request.form.get("status_pedido", "").strip(),
             "descricao": request.form.get("descricao", "").strip(),
-            "estoque_id": to_int(request.form.get("estoque_id")),
-            "funcionario_id": to_int(request.form.get("funcionario_id"))
+            "estoque_id": estoque_id,
+            "funcionario_id": to_int(request.form.get("funcionario_id")),
+            "rfid": request.form.get("rfid", "").strip()
         }
 
+        # Verifica a disponibilidade
+        resultado_estoque = verificar_estoque(
+            estoque_existente["quantidade"]
+        )
+
+        if resultado_estoque == "Estoque indisponível":
+            flash("Não existe quantidade disponível no estoque!", "danger")
+            return redirect(url_for("nova_saida"))
+
+        # Salva a movimentação
         nova_saida = PedidoSaida(**dados_movimentacao)
         nova_saida.insert()
 
-        verificar_estoque()
+        flash("Movimentação de saída salva com sucesso!", "success")
 
-        flash("Movimentação de saída processada com sucesso!", "sucesso")
         return redirect(url_for("nova_saida"))
 
     except Exception as e:
-        flash(f"Erro ao salvar movimentação de saída: {e}", "erro")
+        flash(f"Erro ao salvar movimentação de saída: {e}", "danger")
         return redirect(url_for("nova_saida"))
 
 
@@ -587,7 +709,7 @@ def movimentar_estoque():
     p.update(produto_id)
     
     # Verifica se alguma condição de estoque gerou alerta
-    verificar_estoque()
+    resultado_estoque = verificar_estoque(1)
 
     novo_movimento = Estoque(
         quantidade=quantidade_mov,
@@ -726,164 +848,16 @@ def injetar_foto_menu():
 
 
 # --- ROTAS DE SENSORES ---
-@app.route('/api/sensor', methods=['GET', 'POST'])
-def salvar_sensor():
-    if request.method == 'GET':
-        try:
-            lista_sensores = Sensor.find_all(order_by="timestamp DESC")
-            
-            sensores_json = []
-            for s in lista_sensores:
-                sensores_json.append({
-                    "id": s.id,
-                    "sensor_nome": s.sensor_nome,
-                    "sensor_codigo": s.sensor_codigo,
-                    "sensor_tipo": s.sensor_tipo,
-                    "sensor_setor": s.sensor_setor,
-                    "valor": s.valor
-                })
-            
-            return render_template('sensor.html', sensores=sensores_json)
-        except Exception as e:
-            return f"Erro ao carregar a tela de sensores: {str(e)}", 500
-
-    elif request.method == 'POST':
-        dados = request.get_json() if request.is_json else request.form
-        
-        nome = dados.get('sensor_nome', '').strip()
-        codigo = dados.get('sensor_codigo', '').strip()
-        setor = dados.get('sensor_setor', '').strip()
-        valor = dados.get('sensor_valor', '').strip()
-        tipo = dados.get('sensor_tipo', '').strip() 
-
-        if not nome or not codigo or not setor or not valor:
-            return jsonify({"erro": "Todos os campos obrigatórios devem ser preenchidos."}), 400
-
-        if not valor.replace('.', '', 1).isdigit():
-            return jsonify({"erro": "O campo 'Leitura Atual' foi preenchido incorretamente. Digite apenas números."}), 400
-
-        conexao = Database.connect()
-        cursor = conexao.cursor(dictionary=True) 
-        try:
-            sql_verificar = "SELECT id FROM sensores WHERE sensor_codigo = %s"
-            cursor.execute(sql_verificar, (codigo,))
-            sensor_existente = cursor.fetchone()
-
-            if sensor_existente:
-                return jsonify({"erro": f"Este sensor já está cadastrado! O Código ID '{codigo}' já está em uso."}), 400
-
-            sql_inserir = """
-                INSERT INTO sensores (sensor_nome, sensor_codigo, sensor_tipo, sensor_setor, valor) 
-                VALUES (%s, %s, %s, %s, %s)
-            """
-            cursor.execute(sql_inserir, (nome, codigo, tipo, setor, valor))
-            conexao.commit()
-            
-            # ==========================================
-            # MONITORAMENTO DE TEMPERATURA
-            # ==========================================
-
-            if tipo.lower() == "temperatura":
-
-                verificar_temperatura(
-                    nome=nome,
-                    valor=valor
-                )
-            
-            id_gerado = cursor.lastrowid
-
-            return jsonify({
-                "mensagem": "Sensor cadastrado com sucesso!",
-                "sensor": {
-                    "id": id_gerado,
-                    "sensor_nome": nome,
-                    "sensor_codigo": codigo,
-                    "sensor_tipo": tipo,
-                    "sensor_setor": setor,
-                    "valor": valor
-                }
-            }), 200
-
-        except Exception as e:
-            conexao.rollback()
-            print(f"\n[ERRO CRÍTICO NO BANCO]: {str(e)}\n")
-            return jsonify({"erro": f"Erro inesperado no banco de dados: {str(e)}"}), 500
-        finally:
-            cursor.close()
-            conexao.close()
-
-
-@app.route('/api/sensor/atualizar', methods=['POST'])
-def atualizar_sensor():
-    dados = request.form
-    sensor_id = dados.get('sensor_id')
-    
-    if not sensor_id or not sensor_id.strip():
-        return jsonify({"erro": "ID do sensor não foi enviado."}), 400
-
-    nome = dados.get('sensor_nome', '').strip()
-    codigo = dados.get('sensor_codigo', '').strip()
-    setor = dados.get('sensor_setor', '').strip()
-    valor = dados.get('sensor_valor', '').strip()
-    tipo = dados.get('sensor_tipo', '').strip()
-
-    if not nome or not codigo or not setor or not valor:
-        return jsonify({"erro": "Todos os campos obrigatórios devem ser preenchidos."}), 400
-
-    if not valor.replace('.', '', 1).isdigit():
-        return jsonify({"erro": "O campo 'Leitura Atual' foi preenchido incorretamente. Digite apenas números."}), 400
-
-    conexao = Database.connect()
-    cursor = conexao.cursor(dictionary=True)
+@app.route('/sensores', methods=['GET'])
+def listar_sensores():
     try:
-        sql_verificar = "SELECT id FROM sensores WHERE sensor_codigo = %s AND id != %s"
-        cursor.execute(sql_verificar, (codigo, int(sensor_id)))
-        sensor_duplicado = cursor.fetchone()
-
-        if sensor_duplicado:
-            return jsonify({"erro": f"Não é possível atualizar. O Código ID '{codigo}' já está sendo usado por outro sensor."}), 400
-
-        sql_atualizar = """
-            UPDATE sensores 
-            SET sensor_nome = %s, sensor_codigo = %s, sensor_tipo = %s, sensor_setor = %s, valor = %s 
-            WHERE id = %s
-        """
-        cursor.execute(sql_atualizar, (nome, codigo, tipo, setor, valor, int(sensor_id)))
-        conexao.commit()
+        lista_sensores = Sensor.find_all(order_by="timestamp DESC")
+        nomes_sensores = [s.sensor_nome for s in lista_sensores]
         
-        return jsonify({
-            "mensagem": "Sensor atualizado com sucesso!",
-            "sensor": {
-                "id": int(sensor_id),
-                "sensor_nome": nome,
-                "sensor_codigo": codigo,
-                "sensor_tipo": tipo,
-                "sensor_setor": setor,
-                "valor": valor
-            }
-        }), 200
-
+        return render_template('sensor.html', sensores=nomes_sensores)
+        
     except Exception as e:
-        conexao.rollback()
-        print(f"\n[ERRO CRÍTICO NA ATUALIZAÇÃO]: {str(e)}\n")
-        return jsonify({"erro": f"Erro ao atualizar no banco: {str(e)}"}), 500
-    finally:
-        cursor.close()
-        conexao.close()
-
-# Excluir
-@app.route('/api/sensor/excluir/<int:sensor_id>', methods=['GET'])
-def remover_sensor_via_url(sensor_id):
-    try:
-        sensor = Sensor.find_by_id(sensor_id)
-        if not sensor:
-            return "Sensor não encontrado para exclusão.", 404
-            
-        sensor.delete()
-        return redirect(url_for('salvar_sensor'))
-    except Exception as e:
-        return f"Erro ao deletar o sensor: {str(e)}", 500
-    
+        return f"Erro ao carregar a tela de sensores: {str(e)}", 500    
 
 # --- ROTAS DE ACESSIBILIDADE ---
 @app.route('/acessibilidade/alto-contraste')
@@ -946,10 +920,6 @@ def solucoes():
 @app.route('/integracoes')
 def integracoes():
     return render_template('integracoes.html')
-
-@app.route('/suporte')
-def suporte():
-    return render_template('suporte.html')
 
 @app.route('/automacao')
 def automacao():
@@ -1255,6 +1225,44 @@ def redefinir_senha():
         if conexao:
             conexao.close()
 
+# --- ROTAS DE SUPORTE E CHATBOT ---
+@app.route('/suporte')
+def suporte():
+    return render_template('suporte.html')
+
+@app.route('/chatbot/perguntar', methods=['POST'])
+def chatbot_perguntar():
+    dados = request.get_json(silent=True) or {}
+
+    mensagem = dados.get('mensagem', '').strip()
+
+    if not mensagem:
+        return jsonify({
+            "erro": "Digite uma mensagem para continuar."
+        }), 400
+
+    try:
+        resposta = gerar_resposta(mensagem)
+
+        return jsonify({
+            "resposta": resposta
+        }), 200
+
+    except Exception as erro:
+        print(f"Erro no chatbot: {erro}")
+
+        return jsonify({
+            "erro": "Não foi possível gerar uma resposta."
+        }), 500
+
+# --- rota de relatorio ---
+@app.route('/relatorios-suporte')
+def relatorios_suporte():
+# Verifica se o funcionário está logado
+    if 'funcionario_id' not in session:
+        flash('Faça login para acessar esta página.', 'warning')
+        return redirect(url_for('login'))
+    return render_template('relatorios_suporte.html')
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(host='0.0.0.0', port=5000, debug=True)

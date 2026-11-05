@@ -197,7 +197,7 @@ def salvar_leitura(
 # LISTAR LEITURAS
 # =====================================================
 
-def listar_leituras(
+def leituras(
     device_id=None,
     sensor=None,
     limite=100
@@ -420,7 +420,7 @@ if __name__ == "__main__":
     print("LEITURAS GRAVADAS")
     print("================================")
 
-    leituras = listar_leituras(
+    leituras = leituras(
         device_id="esp32-teste",
         limite=10
     )

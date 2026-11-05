@@ -21,11 +21,7 @@
                         {% for category, message in messages %}
                         {# Se a categoria for 'erro', usa a cor vermelha (danger), se não usa verde (success) #}
                         {% set classe_cor = 'danger' if category == 'erro' else 'success' %}
-                        <div class="alert alert-{{ classe_cor }} alert-dismissible fade show fw-bold text-dark"
-                            role="alert" style="border-left: 5px solid;">
-                            {{ message }}
-                            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-                        </div>
+
                         {% endfor %}
                     </div>
                     {% endif %}

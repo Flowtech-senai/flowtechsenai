@@ -323,7 +323,7 @@ CREATE TABLE IF NOT EXISTS `configuracao` (
     idioma VARCHAR(10) DEFAULT 'pt-BR'
 );
 
-CREATE TABLE IF NOT EXISTS leituras (
+CREATE TABLE IF NOT EXISTS `leituras` (
     id INT AUTO_INCREMENT PRIMARY KEY,
     device_id VARCHAR(50) NOT NULL,
     sensor VARCHAR(30) NOT NULL,

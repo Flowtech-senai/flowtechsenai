@@ -77,9 +77,17 @@
 
 
                 <div class="col-md-4">
-                    <label class="form-label">Lote:</label>
-                    <input type=" text" step="1,00000" name="lote" class="form-control bg-light"
-                        value="{{ produto.lote if produto else '' }}" required>
+                    <label class="form-label">Estoque:</label>
+
+                    <select name="estoque_id" class="form-select bg-light" required>
+                        <option value="">Selecione o estoque...</option>
+
+                        {% for e in estoques %}
+                        <option value="{{ e.estoque_id }}">
+                            Lote: {{ e.lote }} | Quantidade: {{ e.quantidade }}
+                        </option>
+                        {% endfor %}
+                    </select>
                 </div>
 
                 <div class="col-md-3">
@@ -153,7 +161,6 @@
                         <td><span class="badge bg-warning">{{ pedido.status_pedido }}</span></td>
                         <td>{{ pedido.quantidade }}</td>
                         <td>R$ {{ pedido.preco_venda }}</td>
-                        <td>R$ {{ (pedido.quantidade * pedido.preco_venda)|round(2) }}</td>
                     </tr>
                     {% else %}
                     <tr>

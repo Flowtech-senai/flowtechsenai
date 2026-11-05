@@ -27,35 +27,84 @@
     .bg-blue {
         background: #197695;
     }
+
+    /* Estilo dos Indicadores dos LEDs */
+    .led-indicator {
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        display: inline-block;
+        background-color: #6c757d;
+        /* Desligado (cinza) */
+        box-shadow: inset 0 0 4px rgba(0, 0, 0, 0.4);
+        transition: all 0.3s ease;
+    }
+
+    .led-on-green {
+        background-color: #2ed573 !important;
+        box-shadow: 0 0 10px #2ed573, inset 0 0 4px #ffffff !important;
+    }
+
+    .led-on-red {
+        background-color: #ff4757 !important;
+        box-shadow: 0 0 10px #ff4757, inset 0 0 4px #ffffff !important;
+    }
+
+    .card-hardware {
+        border-radius: 15px;
+        border: 1px solid #e2e8f0;
+    }
+
+    .badge-live {
+        background-color: #22c55e;
+        color: white;
+        font-size: 0.75rem;
+        padding: 4px 8px;
+        border-radius: 12px;
+        font-weight: bold;
+        animation: pulse 2s infinite;
+    }
+
+    @keyframes pulse {
+        0% {
+            opacity: 1;
+        }
+
+        50% {
+            opacity: 0.4;
+        }
+
+        100% {
+            opacity: 1;
+        }
+    }
 </style>
 
-<div class="container mt-4">
-    <!-- CARDS -->
-    <div class="row g-3 mb-4">
+<!-- Chart.js CDN -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
-        <!-- TOTAL CLIENTES -->
+<div class="container mt-4">
+
+    <!-- CARDS DE MÉTRICAS -->
+    <div class="row g-3 mb-4">
         <div class="col-md-3">
             <div class="card card-dashboard bg-purple p-3">
                 <h5>Total de Clientes</h5>
                 <h2>{{ clientes|length }}</h2>
             </div>
         </div>
-
-        <!-- EXEMPLOS (você pode substituir depois) -->
         <div class="col-md-3">
             <div class="card card-dashboard bg-green p-3">
                 <h5>Total Produtos</h5>
                 <h2>{{ produtos|length if produtos else 0 }}</h2>
             </div>
         </div>
-
         <div class="col-md-3">
             <div class="card card-dashboard bg-orange p-3">
                 <h5>Fornecedores</h5>
                 <h2>{{ fornecedores|length if fornecedores else 0 }}</h2>
             </div>
         </div>
-
         <div class="col-md-3">
             <div class="card card-dashboard bg-blue p-3">
                 <h5>Funcionários</h5>
@@ -64,40 +113,210 @@
         </div>
     </div>
 
-    <!-- TABELA DINÂMICA -->
-    <div class="card shadow">
-        <div class="card-header">
-            <h5>Funcionários Ativos</h5>
+    <!-- PAINEL DE DISPOSITIVOS HARDWARE (LEDs + RFID) -->
+    <!-- PAINEL DE DISPOSITIVOS HARDWARE (LEDs + RFID) -->
+    <div class="row g-3 mb-4">
+
+        <!-- LED VERDE: TEMPERATURA DENTRO DO PADRÃO -->
+        <div class="col-md-4">
+            <div
+                class="card card-hardware bg-white p-3 shadow-sm d-flex flex-row align-items-center justify-content-between">
+                <div>
+                    <span class="text-muted small d-block">Status Térmico (LED Verde)</span>
+                    <strong id="textoLed1" class="h6 mb-0">DESLIGADO</strong>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <span id="bolinhaLed1" class="led-indicator"></span>
+                </div>
+            </div>
         </div>
 
-        <div class="card-body">
-            <table class="table table-striped table-hover">
-                <thead>
-                    <tr>
-                        <th>Nome</th>
-                        <th>Setor</th>
-                        <th>Turno</th>
-                        <th>E-mail</th>
-                    </tr>
-                </thead>
-
-                <tbody>
-                    {% for funcionario in funcionarios %}
-                    <tr>
-                        <td>{{ funcionario.nome }}</td>
-                        <td>{{ funcionario.setor }}</td>
-                        <td>{{ funcionario.turno }}</td>
-                        <td>{{ funcionario.e_mail }}</td>
-                    </tr>
-                    {% else %}
-                    <tr>
-                        <td colspan="5" class="text-center">Nenhum cliente encontrado</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
+        <!-- LED VERMELHO: ALERTA DE TEMPERATURA CRÍTICA -->
+        <div class="col-md-4">
+            <div
+                class="card card-hardware bg-white p-3 shadow-sm d-flex flex-row align-items-center justify-content-between">
+                <div>
+                    <span class="text-muted small d-block">Alerta Crítico (LED Vermelho)</span>
+                    <strong id="textoLed2" class="h6 mb-0">DESLIGADO</strong>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <span id="bolinhaLed2" class="led-indicator"></span>
+                </div>
+            </div>
         </div>
+
+        <!-- ÚLTIMO RFID LIDO -->
+        <div class="col-md-4">
+            <div
+                class="card card-hardware bg-white p-3 shadow-sm d-flex flex-row align-items-center justify-content-between">
+                <div>
+                    <span class="text-muted small d-block">Última Tag RFID Lida</span>
+                    <strong id="valorRfid" class="h6 mb-0 text-primary">Nenhuma leitura</strong>
+                </div>
+                <i class="bi bi-card-heading fs-3 text-muted"></i>
+            </div>
+        </div>
+
     </div>
 
+</div>
 
-    {% endblock %}
+<!-- ÁREA DO GRÁFICO DE TEMPERATURA -->
+<div class="row g-3 mb-4">
+    <div class="col-12">
+        <div class="card card-hardware shadow p-4 bg-white">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <div>
+                    <h5 class="m-0 text-dark font-weight-bold">
+                        Monitoramento de Temperatura em Tempo Real
+                    </h5>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <span class="badge-live">● AO VIVO</span>
+                    <span id="ultimaTemperatura" class="badge bg-light text-dark border p-2">Aguardando
+                        dados...</span>
+                </div>
+            </div>
+
+            <div style="position: relative; height: 320px; width: 100%;">
+                <canvas id="graficoEsp32"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- TABELA DINÂMICA DE FUNCIONÁRIOS -->
+<div class="card shadow mb-4" style="border-radius: 15px; overflow: hidden;">
+    <div class="card-header bg-white py-3">
+        <h5 class="m-0 font-weight-bold">Funcionários Ativos</h5>
+    </div>
+    <div class="card-body p-0">
+        <table class="table table-striped table-hover m-0">
+            <thead>
+                <tr>
+                    <th>Nome</th>
+                    <th>Setor</th>
+                    <th>Turno</th>
+                    <th>E-mail</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for funcionario in funcionarios %}
+                <tr>
+                    <td>{{ funcionario.nome }}</td>
+                    <td>{{ funcionario.setor }}</td>
+                    <td>{{ funcionario.turno }}</td>
+                    <td>{{ funcionario.e_mail }}</td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="4" class="text-center text-muted py-3">Nenhum funcionário encontrado</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+</div>
+
+<!-- SCRIPT DE ATUALIZAÇÃO EM TEMPO REAL -->
+<!-- SCRIPT DE ATUALIZAÇÃO EM TEMPO REAL -->
+<script>
+    let graficoInstance = null;
+
+    async function carregarDadosGrafico() {
+        try {
+            const response = await fetch('/api/dados-grafico');
+            if (!response.ok) return;
+
+            const dados = await response.json();
+            if (!dados || dados.length === 0) return;
+
+            // Pega o registro mais recente da ESP32
+            const ultimaLeitura = dados[dados.length - 1];
+
+            // 1. ATUALIZA OS LEDS COM OS STATUS DE TEMPERATURA
+            atualizarLed('bolinhaLed1', 'textoLed1', ultimaLeitura.led1, 'led-on-green', 'TEMPERATURA OK', 'INATIVO');
+            atualizarLed('bolinhaLed2', 'textoLed2', ultimaLeitura.led2, 'led-on-red', 'ALERTA ATIVO', 'NORMAL');
+
+            // 2. ATUALIZA A TAG RFID
+            const elementoRfid = document.getElementById('valorRfid');
+            if (ultimaLeitura.rfid_uid) {
+                elementoRfid.innerText = ultimaLeitura.rfid_uid;
+            } else {
+                elementoRfid.innerText = "Aguardando leitura...";
+            }
+
+            // 3. ATUALIZA O GRÁFICO DE TEMPERATURA
+            const horarios = dados.map(item => item.horario || '');
+            const temperaturas = dados.map(item => item.temperatura !== null ? item.temperatura : 0);
+
+            document.getElementById('ultimaTemperatura').innerHTML =
+                `Temperatura Atual: <strong>${ultimaLeitura.temperatura ?? '--'}°C</strong> (${ultimaLeitura.horario})`;
+
+            if (!graficoInstance) {
+                const ctx = document.getElementById('graficoEsp32').getContext('2d');
+                graficoInstance = new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels: horarios,
+                        datasets: [{
+                            label: 'Temperatura (°C)',
+                            data: temperaturas,
+                            borderColor: '#178c69',
+                            backgroundColor: 'rgba(23, 140, 105, 0.15)',
+                            borderWidth: 3,
+                            fill: true,
+                            tension: 0.35,
+                            pointRadius: 4,
+                            pointBackgroundColor: '#178c69'
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        animation: false,
+                        scales: {
+                            x: { grid: { display: false } },
+                            y: {
+                                title: { display: true, text: 'Temperatura (°C)' },
+                                grid: { color: '#f0f0f0' }
+                            }
+                        }
+                    }
+                });
+            } else {
+                graficoInstance.data.labels = horarios;
+                graficoInstance.data.datasets[0].data = temperaturas;
+                graficoInstance.update();
+            }
+
+        } catch (erro) {
+            console.error("Erro ao atualizar o dashboard:", erro);
+        }
+    }
+
+    // Função para alterar a cor da bolinha e a mensagem do LED
+    function atualizarLed(idBolinha, idTexto, status, classeAtiva, textoLigado, textoDesligado) {
+        const bolinha = document.getElementById(idBolinha);
+        const texto = document.getElementById(idTexto);
+
+        if (status == 1 || status == true || status == "1") {
+            bolinha.className = 'led-indicator ' + classeAtiva;
+            texto.innerText = textoLigado;
+            texto.className = classeAtiva.includes('green') ? "h6 mb-0 text-success font-weight-bold" : "h6 mb-0 text-danger font-weight-bold";
+        } else {
+            bolinha.className = 'led-indicator';
+            texto.innerText = textoDesligado;
+            texto.className = "h6 mb-0 text-muted";
+        }
+    }
+
+    // Executa a primeira busca ao carregar a página e depois a cada 3 segundos
+    document.addEventListener("DOMContentLoaded", () => {
+        carregarDadosGrafico();
+        setInterval(carregarDadosGrafico, 3000);
+    });
+</script>
+
+{% endblock %}

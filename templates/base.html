@@ -44,7 +44,7 @@
             height: auto;
             display: block;
             margin-left: 50px;
-            margin-top: 20px;
+            margin-top: 5px;
             transition: opacity 0.2s;
             opacity: 0;
         }
@@ -665,11 +665,15 @@
                     {% if config and config.idioma == 'en-US' %}Employees{% else %}Funcionários{% endif %}
                 </span>
             </a>
-            <a href="{{ url_for('salvar_sensor') }}" class="nav-link">
+            <a href="{{ url_for('listar_sensores') }}" class="nav-link">
                 <i class="bi bi-broadcast" aria-hidden="true"></i>
                 <span class="texto-link">
                     {% if config and config.idioma == 'en-US' %}Sensors{% else %}Sensores{% endif %}
                 </span>
+            </a>
+            <a href="{{ url_for('relatorios_suporte') }}" class="nav-link" style="color: #fff;">
+                <span class="emoji-menu"></span>
+                <i class="bi bi-file-earmark-bar-graph"></i> <span class="texto-link">Relatórios e Suporte</span>
             </a>
 
         </nav>
