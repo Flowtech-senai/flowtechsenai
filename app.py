@@ -1,12 +1,14 @@
 from flask import Flask, render_template, request, redirect, url_for, flash, session, jsonify
-
+import json
+from decimal import Decimal, InvalidOperation
 # importação para conexão com banco
 from core.database import Database
 
 from mqtt_manager import mqtt_manager
-from database import leituras
 
 # importações das classes
+from models.itempedido_entrada import ItemPedidoEntrada
+from models.itempedido_saida import ItemPedidoSaida
 from models.cliente import Cliente 
 from models.fornecedor import Fornecedor
 from models.funcionario import Funcionario
@@ -17,6 +19,8 @@ from models.pedido_entrada import PedidoEntrada
 from models.pedido_saida import PedidoSaida
 from models.sensor import Sensor
 from models.configuracao import Configuracao
+from models.notificacao import Notificacao
+from models.local_armazenamento import LocalArmazenamento
 
 # importação de cors
 from flask_cors import CORS
@@ -36,6 +40,10 @@ import re
 # para manipular diretórios, caminhos de pastas e salvar arquivos de upload
 import os
 
+import threading
+import serial
+import time
+
 app = Flask(__name__)
 app.secret_key = "chave_secreta"
 CORS(app)
@@ -49,74 +57,214 @@ def to_int(value, default=0):
         return default    
     
 # --- FUNÇÃO AUXILIAR DE BANCO DADOS PARA LEITURAS ---
+
 def leituras(limite=20):
     try:
         conn = obter_conexao()
         cursor = conn.cursor(dictionary=True)
-        
+
         query = """
-            SELECT id, device_id, sensor, temperatura, rfid_uid,
-                   DATE_FORMAT(timestamp, '%H:%i:%s') as horario
+            SELECT id, device_id, sensor, temperatura,
+                   umidade, rfid_uid,
+                   DATE_FORMAT(timestamp, '%H:%i:%s') AS horario
             FROM leituras
+            WHERE sensor = 'DHT11'
             ORDER BY timestamp DESC
             LIMIT %s
         """
+
         cursor.execute(query, (limite,))
         resultados = cursor.fetchall()
-        
+
         cursor.close()
         conn.close()
 
-        # Inverte para ordem cronológica (antigo -> recente)
         lista_ordenada = list(reversed(resultados))
 
-        # Calcula o estado dos LEDs com base na temperatura ideal
-        TEMP_MIN = 2.0
-        TEMP_MAX = 8.0
+        TEMP_MIN = 19.0
+        TEMP_MAX = 20.0
 
         for item in lista_ordenada:
+
             temp = item.get('temperatura')
-            if temp is not None and TEMP_MIN <= temp <= TEMP_MAX:
-                item['led1'] = 1  # LED Verde LIGADO (Temperatura OK)
-                item['led2'] = 0  # LED Vermelho DESLIGADO
-            else:
-                item['led1'] = 0  # LED Verde DESLIGADO
-                item['led2'] = 1  # LED Vermelho LIGADO (Alerta Crítico)
+
+            item['led1'] = (
+                1 if temp is not None and float(temp) < TEMP_MIN else 0
+            )
+
+            item['led2'] = (
+                1 if temp is not None and float(temp) > TEMP_MAX else 0
+            )
 
         return lista_ordenada
+
     except Exception as e:
         print(f"[ERRO BANCO]: {e}")
         return []
 
-# --- ROTA PARA RECEBER LEITURA DA ESP32 ---
-@app.route('/api/receber-leitura', methods=['POST'])
-def receber_leitura():
+# FUNÇÕES AUXILIARES PARA NOTIFICAÇÃO
+def preparar_itens_entrada(itens_json):
     try:
-        dados = request.get_json()
-        
-        device_id = dados.get('device_id', 'ESP32_FARMACIA')
-        sensor = dados.get('sensor', 'DHT11')
-        temperatura = dados.get('temperatura')
-        rfid_uid = dados.get('rfid_uid', None)
+        itens = json.loads(itens_json)
+    except (TypeError, json.JSONDecodeError):
+        raise ValueError("Os itens enviados são inválidos.")
 
-        conn = obter_conexao()
-        cursor = conn.cursor()
-        
-        query = """
-            INSERT INTO leituras (device_id, sensor, temperatura, rfid_uid, timestamp)
-            VALUES (%s, %s, %s, %s, NOW())
-        """
-        cursor.execute(query, (device_id, sensor, temperatura, rfid_uid))
-        conn.commit()
-        
-        cursor.close()
-        conn.close()
+    if not isinstance(itens, list) or not itens:
+        raise ValueError("Adicione pelo menos um produto.")
 
-        return jsonify({"status": "sucesso"}), 201
+    itens_preparados = []
 
-    except Exception as e:
-        print(f"[ERRO BANCO ESP32]: {e}")
-        return jsonify({"erro": str(e)}), 500
+    for item in itens:
+        try:
+            produto_id = int(item["produto_id"])
+            quantidade = int(item["quantidade"])
+            preco_custo = Decimal(str(item["preco_custo"]))
+            rua = str(item["rua"]).strip()
+            prateleira = int(item["prateleira"])
+            lote = str(item["lote"]).strip()
+        except (KeyError, TypeError, ValueError, InvalidOperation):
+            raise ValueError("Verifique os dados dos produtos adicionados.")
+
+        if produto_id <= 0 or quantidade <= 0:
+            raise ValueError("Produto e quantidade precisam ser válidos.")
+
+        if not preco_custo.is_finite() or preco_custo < 0:
+            raise ValueError("O preço de custo é inválido.")
+
+        if not rua or not lote or prateleira <= 0:
+            raise ValueError("Informe a rua, a prateleira e o lote.")
+
+        local = LocalArmazenamento.buscar_por_localizacao(
+            rua,
+            prateleira
+        )
+
+        if not local:
+            raise ValueError(
+                f"Não foi encontrado o local: rua {rua}, "
+                f"prateleira {prateleira}."
+            )
+
+        itens_preparados.append({
+            "produto_id": produto_id,
+            "quantidade": quantidade,
+            "preco_custo": preco_custo,
+            "lote": lote,
+            "local_id": local["local_id"]
+        })
+
+    return itens_preparados
+
+
+def preparar_itens_saida(itens_json):
+    try:
+        itens = json.loads(itens_json)
+    except (TypeError, json.JSONDecodeError):
+        raise ValueError("Os itens enviados são inválidos.")
+
+    if not isinstance(itens, list) or not itens:
+        raise ValueError("Adicione pelo menos um produto.")
+
+    itens_preparados = []
+    estoques_utilizados = set()
+
+    for item in itens:
+        try:
+            produto_id = int(item["produto_id"])
+            estoque_id = int(item["estoque_id"])
+            quantidade = int(item["quantidade"])
+            preco_venda = Decimal(str(item["preco_venda"]))
+
+        except (KeyError, TypeError, ValueError, InvalidOperation):
+            raise ValueError(
+                "Verifique os dados dos produtos adicionados."
+            )
+
+        if produto_id <= 0 or estoque_id <= 0 or quantidade <= 0:
+            raise ValueError(
+                "Produto, estoque e quantidade precisam ser válidos."
+            )
+
+        if not preco_venda.is_finite() or preco_venda < 0:
+            raise ValueError("O preço de venda é inválido.")
+
+        # Impede que o mesmo estoque seja enviado em vários itens.
+        # Isso evita inconsistências na validação das quantidades.
+        if estoque_id in estoques_utilizados:
+            raise ValueError(
+                "O mesmo estoque foi adicionado mais de uma vez. "
+                "Agrupe as quantidades em um único item."
+            )
+
+        estoques_utilizados.add(estoque_id)
+
+        itens_preparados.append({
+            "produto_id": produto_id,
+            "estoque_id": estoque_id,
+            "quantidade": quantidade,
+            "preco_venda": preco_venda
+        })
+
+    return itens_preparados
+
+
+def obter_local_id(rua_cor, prateleira_numero):
+    local = LocalArmazenamento.buscar_por_localizacao(
+        rua_cor,
+        prateleira_numero
+    )
+
+    if not local:
+        raise ValueError(
+            f"Local não encontrado: Rua {rua_cor}, "
+            f"Prateleira {prateleira_numero}."
+        )
+
+    return local["local_id"]
+
+def notificar_todos(tipo, titulo, mensagem, link=None):
+    conexao = None
+    cursor = None
+
+    try:
+        conexao = Database.connect()
+        cursor = conexao.cursor()
+
+        cursor.execute("""
+            SELECT funcionario_id
+            FROM funcionario
+        """)
+
+        funcionarios = cursor.fetchall()
+
+        for funcionario in funcionarios:
+            funcionario_id = funcionario[0]
+
+            try:
+                Notificacao.criar(
+                    funcionario_id=funcionario_id,
+                    tipo=tipo,
+                    titulo=titulo,
+                    mensagem=mensagem,
+                    link=link
+                )
+
+            except Exception as erro:
+                print(
+                    f"Erro ao notificar funcionário "
+                    f"{funcionario_id}: {erro}"
+                )
+
+    except Exception as erro:
+        print(f"Erro ao enviar notificações: {erro}")
+
+    finally:
+        if cursor:
+            cursor.close()
+
+        if conexao and conexao.is_connected():
+            conexao.close()
+
 
 # --- ROTA API PARA O GRÁFICO ---
 @app.route('/api/dados-grafico', methods=['GET'])
@@ -552,112 +700,1439 @@ def direcionar_movimentacao():
 def nova_entrada():
     todos_fornecedores = Fornecedor.find_all() or []
     todos_produtos = Produto.find_all() or []
-    todos_funcionarios = Funcionario.find_all() or [] 
-    historico_entradas = PedidoEntrada.find_all() or [] 
+    todos_funcionarios = Funcionario.find_all() or []
+
+    conexao = None
+    cursor = None
+
+    # Inicializa as listas
+    historico_entrada = []
+    todos_locais = []
+
+    try:
+        conexao = Database.connect()
+        cursor = conexao.cursor(dictionary=True)
+
+        cursor.execute("""
+            SELECT
+                pe.pedido_entrada_id,
+                pe.data_hora,
+                pe.status_pedido,
+                pe.descricao,
+                f.nome AS fornecedor,
+
+                GROUP_CONCAT(
+                    DISTINCT i.produto_id
+                    ORDER BY i.produto_id
+                    SEPARATOR ', '
+                ) AS produtos_ids,
+
+                COALESCE(
+                    SUM(ips.quantidade * ips.preco_venda),
+                    0
+                ) AS valor_total
+
+                GROUP_CONCAT(
+                    DISTINCT i.lote
+                    ORDER BY i.lote
+                    SEPARATOR ', '
+                ) AS lotes
+
+            FROM pedido_entrada pe
+
+            LEFT JOIN itempedido_entrada i
+                ON i.pedido_entrada_id = pe.pedido_entrada_id
+
+            LEFT JOIN fornecedor f
+                ON f.fornecedor_id = pe.fornecedor_id
+
+            GROUP BY
+                pe.pedido_entrada_id,
+                pe.data_hora,
+                pe.status_pedido,
+                pe.descricao,
+                f.nome
+
+            ORDER BY pe.pedido_entrada_id DESC
+        """)
+
+        historico_entrada = cursor.fetchall()
+
+        cursor.execute("""
+            SELECT
+                local_id,
+                rua_cor,
+                prateleira_numero
+            FROM local_armazenamento
+            ORDER BY rua_cor, prateleira_numero
+        """)
+
+        todos_locais = cursor.fetchall()
+
+        print("HISTÓRICO DE ENTRADAS:", historico_entrada)
+        print("TOTAL DE PEDIDOS:", len(historico_entrada))
+
+    except Exception as erro:
+        print(f"Erro ao carregar dados da entrada: {erro}")
+        flash(
+            f"Erro ao carregar histórico ou locais: {erro}",
+            "danger"
+        )
+
+    finally:
+        if cursor:
+            cursor.close()
+
+        if conexao:
+            conexao.close()
 
     return render_template(
-        "nova_entrada.html", 
+        "nova_entrada.html",
         fornecedores=todos_fornecedores,
         produtos=todos_produtos,
         funcionarios=todos_funcionarios,
-        pedido_entrada=historico_entradas
+        historico_entrada=historico_entrada,
+        locais=todos_locais
     )
+
 
 @app.route("/salvar_movimentacao_entrada", methods=["POST"])
 def salvar_movimentacao_entrada():
+    conexao = None
+    cursor = None
+
     try:
-      
-        dados_movimentacao = {
-            "data_hora": request.form.get("data"), 
-            "descricao": request.form.get("descricao", "").strip(),
-            "status_pedido": request.form.get("status_pedido"),
-            "fornecedor_id": to_int(request.form.get("fornecedor_id")),
-            "funcionario_id": to_int(request.form.get("funcionario_id")),
-            "rfid": request.form.get("rfid"), 
-            "estoque_id": to_int(request.form.get("estoque_id")) if request.form.get("estoque_id") else None,
-            "local_id": to_int(request.form.get("local_id")) if request.form.get("local_id") else None
-        }
+        # Verifica o funcionário autenticado
+        funcionario_id = session.get("funcionario_id")
 
-        novo_entrada = PedidoEntrada(**dados_movimentacao)
-        novo_entrada.insert()
+        if not funcionario_id:
+            flash("Faça login para registrar uma movimentação.", "warning")
+            return redirect(url_for("login"))
 
-        resultado_estoque = verificar_estoque(1)
+        # Dados do pedido
+        fornecedor_id = to_int(request.form.get("fornecedor_id"))
+        data_hora = request.form.get("data")
+        descricao = request.form.get("descricao", "").strip()
+        status_pedido = request.form.get("status_pedido", "").strip()
+        rfid = request.form.get("rfid", "").strip()
 
-        flash("Movimentação de entrada salva com sucesso!", "success") # Use "success" para o Bootstrap entender
+        if not fornecedor_id:
+            raise ValueError("Selecione um fornecedor.")
+
+        if not rfid:
+            raise ValueError("Informe o RFID da movimentação.")
+
+        if status_pedido.lower() not in ("pendente", "entregue"):
+            raise ValueError("Status da movimentação inválido.")
+
+        if data_hora:
+            data_hora = data_hora.replace("T", " ")
+
+        # Lê e valida os produtos do formulário
+        itens = preparar_itens_entrada(
+            request.form.get("itens_json")
+        )
+
+        # O pedido pode ter vários locais.
+        # Se todos os itens estiverem no mesmo local, registra esse local
+        # no cabeçalho. Caso contrário, deixa local_id nulo.
+        locais = {item["local_id"] for item in itens}
+        local_id_pedido = next(iter(locais)) if len(locais) == 1 else None
+
+        conexao = Database.connect()
+        cursor = conexao.cursor()
+
+        quantidades_anteriores = {}
+        
+        # 1. Cadastra o pedido de entrada
+        sql_pedido = """
+            INSERT INTO pedido_entrada
+            (
+                data_hora,
+                descricao,
+                status_pedido,
+                fornecedor_id,
+                local_id,
+                funcionario_id,
+                rfid
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+        """
+
+        cursor.execute(sql_pedido, (
+            data_hora,
+            descricao,
+            status_pedido,
+            fornecedor_id,
+            local_id_pedido,
+            funcionario_id,
+            rfid
+        ))
+
+        pedido_entrada_id = cursor.lastrowid
+
+        # 2. Cadastra os itens e, quando entregues, atualiza o estoque
+        for item in itens:
+
+            sql_item = """
+                INSERT INTO itempedido_entrada
+                (
+                    preco_custo,
+                    quantidade,
+                    produto_id,
+                    pedido_entrada_id,
+                    lote,
+                    local_id
+                )
+                VALUES (%s, %s, %s, %s, %s, %s)
+            """
+
+            cursor.execute(sql_item, (
+                item["preco_custo"],
+                item["quantidade"],
+                item["produto_id"],
+                pedido_entrada_id,
+                item["lote"],
+                item["local_id"]
+            ))
+
+            # Pedido pendente não movimenta o estoque
+            if status_pedido.lower() == "pendente":
+                continue
+
+            produto_id = item["produto_id"]
+
+            # Guarda a quantidade total anterior de cada produto
+            # apenas uma vez, mesmo que apareça em vários itens.
+            if produto_id not in quantidades_anteriores:
+
+                cursor.execute("""
+                    SELECT quantidade
+                    FROM estoque
+                    WHERE produto_id = %s
+                    FOR UPDATE
+                """, (produto_id,))
+
+                registros = cursor.fetchall()
+
+                quantidades_anteriores[produto_id] = sum(
+                    registro[0] for registro in registros
+                )
+
+            # Verifica se já existe estoque para o mesmo produto,
+            # local e lote.
+            sql_buscar_estoque = """
+                SELECT estoque_id, quantidade
+                FROM estoque
+                WHERE produto_id = %s
+                  AND local_id = %s
+                  AND lote = %s
+                LIMIT 1
+                FOR UPDATE
+            """
+
+            cursor.execute(sql_buscar_estoque, (
+                item["produto_id"],
+                item["local_id"],
+                item["lote"]
+            ))
+
+            estoque_existente = cursor.fetchone()
+
+            if estoque_existente:
+                estoque_id = estoque_existente[0]
+                quantidade_atual = estoque_existente[1]
+
+                nova_quantidade = (
+                    quantidade_atual + item["quantidade"]
+                )
+
+                sql_atualizar = """
+                    UPDATE estoque
+                    SET quantidade = %s
+                    WHERE estoque_id = %s
+                """
+
+                cursor.execute(sql_atualizar, (
+                    nova_quantidade,
+                    estoque_id
+                ))
+
+            else:
+                sql_inserir_estoque = """
+                    INSERT INTO estoque
+                    (produto_id, local_id, lote, quantidade)
+                    VALUES (%s, %s, %s, %s)
+                """
+
+                cursor.execute(sql_inserir_estoque, (
+                    item["produto_id"],
+                    item["local_id"],
+                    item["lote"],
+                    item["quantidade"]
+                ))
+
+       
+        # Confirma todas as operações juntas
+        conexao.commit()
+
+        if status_pedido.lower() == "entregue":
+
+            # Notificações de entrada
+            for item in itens:
+                produto = Produto.find_by_id(item["produto_id"])
+                nome_produto = produto.nome if produto else "Produto"
+
+                notificar_todos(
+                    tipo="entrada",
+                    titulo="Entrada de produto registrada",
+                    mensagem=(
+                        f"Foram adicionadas {item['quantidade']} unidades "
+                        f"do produto {nome_produto} ao estoque."
+                    ),
+                    link=url_for("nova_entrada")
+                )
+
+            # Verificação dos alertas de estoque
+            for produto_id, quantidade_anterior in quantidades_anteriores.items():
+
+                quantidade_atual = Estoque.obter_quantidade_total(produto_id)
+
+                verificar_alertas_estoque(
+                    produto_id,
+                    quantidade_anterior,
+                    quantidade_atual
+                )
+
+            flash(
+                "Entrada registrada e estoque atualizado com sucesso!",
+                "success"
+            )
+
+        else:
+            flash(
+                "Pedido de entrada registrado como pendente!",
+                "success"
+            )
+
         return redirect(url_for("nova_entrada"))
 
     except Exception as e:
-        flash(f"Erro ao salvar movimentação de entrada: {e}", "danger") 
+        if conexao:
+            conexao.rollback()
+
+        flash(f"Erro ao salvar movimentação: {e}", "danger")
         return redirect(url_for("nova_entrada"))
 
+    finally:
+        if cursor:
+            cursor.close()
+
+        if conexao:
+            conexao.close()
+
+
+@app.route("/editar_entrada/<int:pedido_id>")
+def editar_entrada(pedido_id):
+    if not session.get("funcionario_id"):
+        flash("Faça login para editar um pedido.", "warning")
+        return redirect(url_for("login"))
+
+    conexao = None
+    cursor = None
+
+    try:
+        conexao = Database.connect()
+        cursor = conexao.cursor(dictionary=True)
+
+        # Busca os dados gerais do pedido
+        cursor.execute("""
+            SELECT *
+            FROM pedido_entrada
+            WHERE pedido_entrada_id = %s
+        """, (pedido_id,))
+
+        pedido = cursor.fetchone()
+
+        if not pedido:
+            flash("Pedido não encontrado.", "danger")
+            return redirect(url_for("nova_entrada"))
+
+        # Busca os produtos e suas localizações
+        cursor.execute("""
+            SELECT
+                i.produto_id,
+                p.nome AS nome,
+                i.quantidade,
+                i.preco_custo,
+                i.lote,
+                i.local_id,
+                l.rua_cor,
+                l.prateleira_numero,
+                p.RFID AS rfid
+            FROM itempedido_entrada i
+            INNER JOIN produto p
+                ON p.produto_id = i.produto_id
+            LEFT JOIN local_armazenamento l
+                ON l.local_id = i.local_id
+            WHERE i.pedido_entrada_id = %s
+        """, (pedido_id,))
+
+        itens_edicao = cursor.fetchall()
+
+        if not itens_edicao:
+            itens_edicao = []
+
+        # Prepara a data para o input type="date"
+        if pedido["data_hora"]:
+            pedido["data_form"] = pedido["data_hora"].strftime("%Y-%m-%d")
+        else:
+            pedido["data_form"] = ""
+
+        fornecedores = Fornecedor.find_all() or []
+        produtos = Produto.find_all() or []
+        funcionarios = Funcionario.find_all() or []
+
+        cursor.execute("""
+            SELECT local_id, rua_cor, prateleira_numero
+            FROM local_armazenamento
+            ORDER BY rua_cor, prateleira_numero
+        """)
+
+        locais = cursor.fetchall()
+
+        return render_template(
+            "nova_entrada.html",
+            fornecedores=fornecedores,
+            produtos=produtos,
+            funcionarios=funcionarios,
+            locais=locais,
+            historico_entrada=[],
+            modo_edicao=True,
+            pedido_edicao=pedido,
+            itens_edicao=itens_edicao
+        )
+
+    except Exception as erro:
+        flash(f"Erro ao carregar pedido: {erro}", "danger")
+        return redirect(url_for("nova_entrada"))
+
+    finally:
+        if cursor:
+            cursor.close()
+
+        if conexao:
+            conexao.close()
+            
+
+@app.route("/editar_saida/<int:pedido_id>")
+def editar_saida(pedido_id):
+
+    if not session.get("funcionario_id"):
+        flash("Faça login para editar um pedido.", "warning")
+        return redirect(url_for("login"))
+
+    conexao = None
+    cursor = None
+
+    try:
+        conexao = Database.connect()
+        cursor = conexao.cursor(dictionary=True)
+
+        # 1. Buscar o pedido
+        cursor.execute("""
+            SELECT *
+            FROM pedido_saida
+            WHERE pedido_saida_id = %s
+        """, (pedido_id,))
+
+        pedido = cursor.fetchone()
+
+        if not pedido:
+            flash("Pedido não encontrado.", "danger")
+            return redirect(url_for("nova_saida"))
+
+        # 2. Buscar os produtos do pedido
+        cursor.execute("""
+            SELECT
+                i.produto_id,
+                p.nome AS nome,
+                i.estoque_id,
+                i.quantidade,
+                i.preco_venda,
+                e.lote,
+                l.rua_cor,
+                l.prateleira_numero
+            FROM itempedido_saida i
+            INNER JOIN produto p
+                ON p.produto_id = i.produto_id
+            LEFT JOIN estoque e
+                ON e.estoque_id = i.estoque_id
+            LEFT JOIN local_armazenamento l
+                ON l.local_id = e.local_id
+            WHERE i.pedido_saida_id = %s
+        """, (pedido_id,))
+
+        itens_edicao = cursor.fetchall() or []
+
+        # 3. Formatar data
+        if pedido["data_hora"]:
+            pedido["data_form"] = pedido["data_hora"].strftime("%Y-%m-%d")
+        else:
+            pedido["data_form"] = ""
+
+        # 4. Buscar clientes, produtos e funcionários
+        clientes = Cliente.find_all() or []
+        produtos = Produto.find_all() or []
+        funcionarios = Funcionario.find_all() or []
+
+        # 5. Buscar estoques disponíveis e os estoques
+        # que já pertencem ao pedido em edição
+        cursor.execute("""
+            SELECT
+                e.estoque_id,
+                e.produto_id,
+                e.lote,
+                e.quantidade,
+                e.local_id,
+                p.nome AS produto_nome,
+                p.RFID AS rfid,
+                l.rua_cor,
+                l.prateleira_numero
+            FROM estoque e
+            INNER JOIN produto p
+                ON p.produto_id = e.produto_id
+            LEFT JOIN local_armazenamento l
+                ON l.local_id = e.local_id
+            WHERE e.quantidade > 0
+               OR e.estoque_id IN (
+                    SELECT estoque_id
+                    FROM itempedido_saida
+                    WHERE pedido_saida_id = %s
+               )
+            ORDER BY p.nome, e.lote
+        """, (pedido_id,))
+
+        estoques = cursor.fetchall() or []
+
+        # 6. Abrir a tela em modo de edição
+        return render_template(
+            "nova_saida.html",
+            cliente=clientes,
+            produtos=produtos,
+            funcionarios=funcionarios,
+            estoques=estoques,
+            pedido_saida=[],
+            modo_edicao=True,
+            pedido_edicao=pedido,
+            itens_edicao=itens_edicao
+        )
+
+    except Exception as erro:
+        flash(f"Erro ao carregar pedido: {erro}", "danger")
+        return redirect(url_for("nova_saida"))
+
+    finally:
+        if cursor:
+            cursor.close()
+
+        if conexao:
+            conexao.close()
+
+@app.route("/salvar_edicao_entrada/<int:pedido_id>", methods=["POST"])
+def salvar_edicao_entrada(pedido_id):
+    conexao = None
+    cursor = None
+
+    try:
+        if not session.get("funcionario_id"):
+            flash("Faça login para editar um pedido.", "warning")
+            return redirect(url_for("login"))
+
+        fornecedor_id = to_int(request.form.get("fornecedor_id"))
+        data_hora = request.form.get("data")
+        descricao = request.form.get("descricao", "").strip()
+        status_novo = request.form.get("status_pedido", "").strip()
+        rfid = request.form.get("rfid", "").strip()
+
+        if not fornecedor_id:
+            raise ValueError("Selecione um fornecedor.")
+
+        if not data_hora:
+            raise ValueError("Informe a data de entrada.")
+
+        if not rfid:
+            raise ValueError("Informe o RFID do pedido.")
+
+        if status_novo.lower() not in ("pendente", "entregue"):
+            raise ValueError("Status inválido.")
+
+        itens_novos = preparar_itens_entrada(
+            request.form.get("itens_json")
+        )
+
+        if not itens_novos:
+            raise ValueError("Adicione pelo menos um produto.")
+
+        # Verifica os dados dos novos itens
+        for item in itens_novos:
+            if not item.get("local_id"):
+                raise ValueError("Todos os produtos precisam de localização.")
+
+            if not item.get("lote"):
+                raise ValueError("Todos os produtos precisam de lote.")
+
+        locais = {item["local_id"] for item in itens_novos}
+        local_id_pedido = next(iter(locais)) if len(locais) == 1 else None
+
+        conexao = Database.connect()
+        cursor = conexao.cursor()
+
+        # 1. Bloqueia o pedido
+        cursor.execute("""
+            SELECT status_pedido
+            FROM pedido_entrada
+            WHERE pedido_entrada_id = %s
+            FOR UPDATE
+        """, (pedido_id,))
+
+        pedido = cursor.fetchone()
+
+        if not pedido:
+            raise ValueError("Pedido não encontrado.")
+
+        status_anterior = str(pedido[0]).strip().lower()
+
+        # 2. Busca os itens antigos
+        cursor.execute("""
+            SELECT produto_id, quantidade, lote, local_id
+            FROM itempedido_entrada
+            WHERE pedido_entrada_id = %s
+        """, (pedido_id,))
+
+        itens_antigos = cursor.fetchall()
+
+        # 3. Reverte a movimentação antiga, se estava entregue
+        if status_anterior == "entregue":
+
+            for produto_id, quantidade, lote, local_id in itens_antigos:
+
+                if lote is None or local_id is None:
+                    raise ValueError(
+                        f"O produto {produto_id} não possui lote ou "
+                        "localização. Corrija os dados antes de editar."
+                    )
+
+                cursor.execute("""
+                    SELECT estoque_id, quantidade
+                    FROM estoque
+                    WHERE produto_id = %s
+                      AND local_id = %s
+                      AND lote = %s
+                    ORDER BY estoque_id
+                    FOR UPDATE
+                """, (produto_id, local_id, lote))
+
+                registros = cursor.fetchall()
+
+                disponivel = sum(
+                    int(registro[1] or 0) for registro in registros
+                )
+
+                if disponivel < quantidade:
+                    raise ValueError(
+                        f"Estoque insuficiente para reverter a entrada "
+                        f"do produto {produto_id}, lote {lote}. "
+                        "Verifique as saídas realizadas depois dessa entrada."
+                    )
+
+                restante = int(quantidade)
+
+                for estoque_id, quantidade_atual in registros:
+                    if restante <= 0:
+                        break
+
+                    retirar = min(restante, int(quantidade_atual or 0))
+
+                    cursor.execute("""
+                        UPDATE estoque
+                        SET quantidade = quantidade - %s
+                        WHERE estoque_id = %s
+                    """, (retirar, estoque_id))
+
+                    restante -= retirar
+
+        # 4. Exclui os itens antigos
+        cursor.execute("""
+            DELETE FROM itempedido_entrada
+            WHERE pedido_entrada_id = %s
+        """, (pedido_id,))
+
+        # 5. Atualiza os dados gerais do pedido
+        cursor.execute("""
+            UPDATE pedido_entrada
+            SET data_hora = %s,
+                descricao = %s,
+                status_pedido = %s,
+                fornecedor_id = %s,
+                local_id = %s,
+                rfid = %s
+            WHERE pedido_entrada_id = %s
+        """, (
+            data_hora,
+            descricao,
+            status_novo,
+            fornecedor_id,
+            local_id_pedido,
+            rfid,
+            pedido_id
+        ))
+
+        # 6. Insere os novos itens e atualiza o estoque
+        for item in itens_novos:
+
+            cursor.execute("""
+                INSERT INTO itempedido_entrada
+                (
+                    preco_custo,
+                    quantidade,
+                    produto_id,
+                    pedido_entrada_id,
+                    lote,
+                    local_id
+                )
+                VALUES (%s, %s, %s, %s, %s, %s)
+            """, (
+                item["preco_custo"],
+                item["quantidade"],
+                item["produto_id"],
+                pedido_id,
+                item["lote"],
+                item["local_id"]
+            ))
+
+            if status_novo.lower() != "entregue":
+                continue
+
+            # Busca o estoque correspondente
+            cursor.execute("""
+                SELECT estoque_id, quantidade
+                FROM estoque
+                WHERE produto_id = %s
+                  AND local_id = %s
+                  AND lote = %s
+                ORDER BY estoque_id
+                FOR UPDATE
+            """, (
+                item["produto_id"],
+                item["local_id"],
+                item["lote"]
+            ))
+
+            estoque = cursor.fetchone()
+
+            if estoque:
+                cursor.execute("""
+                    UPDATE estoque
+                    SET quantidade = quantidade + %s
+                    WHERE estoque_id = %s
+                """, (
+                    item["quantidade"],
+                    estoque[0]
+                ))
+
+            else:
+                cursor.execute("""
+                    INSERT INTO estoque
+                    (produto_id, local_id, lote, quantidade)
+                    VALUES (%s, %s, %s, %s)
+                """, (
+                    item["produto_id"],
+                    item["local_id"],
+                    item["lote"],
+                    item["quantidade"]
+                ))
+
+        # 7. Confirma tudo junto
+        conexao.commit()
+
+        flash(
+            f"Pedido #{pedido_id} atualizado com sucesso!",
+            "success"
+        )
+
+        return redirect(url_for("nova_entrada"))
+
+    except Exception as erro:
+        if conexao:
+            conexao.rollback()
+
+        flash(f"Erro ao editar pedido: {erro}", "danger")
+
+        return redirect(url_for("editar_entrada", pedido_id=pedido_id))
+
+    finally:
+        if cursor:
+            cursor.close()
+
+        if conexao:
+            conexao.close()
+
+@app.route("/excluir_entrada/<int:pedido_id>", methods=["POST"])
+def excluir_entrada(pedido_id):
+    conexao = None
+    cursor = None
+
+    try:
+        if not session.get("funcionario_id"):
+            flash("Faça login para excluir um pedido.", "warning")
+            return redirect(url_for("login"))
+
+        conexao = Database.connect()
+        cursor = conexao.cursor()
+
+        # 1. Busca o pedido e bloqueia sua alteração durante a operação
+        cursor.execute("""
+            SELECT status_pedido
+            FROM pedido_entrada
+            WHERE pedido_entrada_id = %s
+            FOR UPDATE
+        """, (pedido_id,))
+
+        pedido = cursor.fetchone()
+
+        if not pedido:
+            raise ValueError("Pedido de entrada não encontrado.")
+
+        status = str(pedido[0]).strip().lower()
+
+        # 2. Busca os produtos associados ao pedido
+        cursor.execute("""
+            SELECT produto_id, quantidade, lote, local_id
+            FROM itempedido_entrada
+            WHERE pedido_entrada_id = %s
+        """, (pedido_id,))
+
+        itens = cursor.fetchall()
+
+        # 3. Se o pedido foi entregue, precisa retirar
+        # suas quantidades do estoque antes de excluí-lo.
+        if status == "entregue":
+
+            for item in itens:
+                produto_id = item[0]
+                quantidade_pedido = item[1]
+                lote = item[2]
+                local_id = item[3]
+
+                if not lote or not local_id:
+                    raise ValueError(
+                        "Não é possível excluir este pedido com segurança: "
+                        "um dos produtos não possui lote ou localização registrada."
+                    )
+
+                # Bloqueia os registros de estoque correspondentes
+                cursor.execute("""
+                    SELECT estoque_id, quantidade
+                    FROM estoque
+                    WHERE produto_id = %s
+                      AND local_id = %s
+                      AND lote = %s
+                    ORDER BY estoque_id
+                    FOR UPDATE
+                """, (produto_id, local_id, lote))
+
+                registros_estoque = cursor.fetchall()
+
+                quantidade_disponivel = sum(
+                    registro[1] for registro in registros_estoque
+                )
+
+                if quantidade_disponivel < quantidade_pedido:
+                    raise ValueError(
+                        f"Não é possível excluir o pedido: o produto "
+                        f"{produto_id}, lote {lote}, não possui quantidade "
+                        f"suficiente no estoque para desfazer esta entrada."
+                    )
+
+                # Retira a quantidade correspondente ao pedido
+                restante = quantidade_pedido
+
+                for estoque_id, quantidade_atual in registros_estoque:
+                    if restante <= 0:
+                        break
+
+                    retirar = min(restante, quantidade_atual)
+                    nova_quantidade = quantidade_atual - retirar
+
+                    if nova_quantidade == 0:
+                        cursor.execute("""
+                            DELETE FROM estoque
+                            WHERE estoque_id = %s
+                        """, (estoque_id,))
+                    else:
+                        cursor.execute("""
+                            UPDATE estoque
+                            SET quantidade = %s
+                            WHERE estoque_id = %s
+                        """, (nova_quantidade, estoque_id))
+
+                    restante -= retirar
+
+        # 4. Exclui os itens do pedido
+        cursor.execute("""
+            DELETE FROM itempedido_entrada
+            WHERE pedido_entrada_id = %s
+        """, (pedido_id,))
+
+        # 5. Exclui o cabeçalho do pedido
+        cursor.execute("""
+            DELETE FROM pedido_entrada
+            WHERE pedido_entrada_id = %s
+        """, (pedido_id,))
+
+        conexao.commit()
+
+        flash("Pedido de entrada excluído com sucesso!", "success")
+
+    except Exception as erro:
+        if conexao:
+            conexao.rollback()
+
+        flash(f"Erro ao excluir pedido: {erro}", "danger")
+
+    finally:
+        if cursor:
+            cursor.close()
+
+        if conexao:
+            conexao.close()
+
+    return redirect(url_for("nova_entrada"))
+
+
+@app.route('/api/produto-por-lote', methods=['GET'])
+def produto_por_lote():
+    lote = request.args.get('lote', '').strip()
+
+    if not lote:
+        return jsonify({
+            'encontrado': False,
+            'mensagem': 'Informe o número do lote.'
+        }), 400
+
+    conexao = None
+    cursor = None
+
+    try:
+        conexao = Database.connect()
+        cursor = conexao.cursor(dictionary=True)
+
+        sql = """
+            SELECT produto_id, nome, RFID, lote
+            FROM produto
+            WHERE lote = %s
+        """
+
+        cursor.execute(sql, (lote,))
+        produtos = cursor.fetchall()
+
+        if len(produtos) == 0:
+            return jsonify({
+                'encontrado': False,
+                'mensagem': 'Nenhum produto encontrado com esse lote.'
+            }), 404
+
+        if len(produtos) > 1:
+            return jsonify({
+                'encontrado': False,
+                'mensagem': 'Mais de um produto possui esse lote. Verifique o cadastro.'
+            }), 409
+
+        produto = produtos[0]
+
+        return jsonify({
+            'encontrado': True,
+            'produto_id': produto['produto_id'],
+            'nome': produto['nome'],
+            'rfid': produto['RFID'] or '',
+            'lote': produto['lote']
+        })
+
+    except Exception as erro:
+        print(f'Erro ao consultar produto pelo lote: {erro}')
+
+        return jsonify({
+            'encontrado': False,
+            'mensagem': 'Erro ao consultar o produto.'
+        }), 500
+
+    finally:
+        if cursor:
+            cursor.close()
+
+        if conexao:
+            conexao.close()
 
 # ---  saída  ---
 @app.route("/pedidos/nova-saida")
 def nova_saida():
     todos_clientes = Cliente.find_all() or []
     todos_produtos = Produto.find_all() or []
-    todos_funcionarios = Funcionario.find_all() or [] 
-    historico_saidas = PedidoSaida.find_all() or [] 
-    todos_estoques = Estoque.find_all() or []
+    todos_funcionarios = Funcionario.find_all() or []
+    historico_saidas = []
+    conexao = None
+    cursor = None
+    todos_estoques = []
+
+    try:
+        conexao = Database.connect()
+        cursor = conexao.cursor(dictionary=True)
+
+        cursor.execute("""
+            SELECT
+                e.estoque_id,
+                e.produto_id,
+                e.lote,
+                e.quantidade,
+                e.local_id,
+                p.nome AS produto_nome,
+                p.RFID AS rfid,
+                l.rua_cor,
+                l.prateleira_numero
+            FROM estoque e
+            INNER JOIN produto p
+                ON p.produto_id = e.produto_id
+            LEFT JOIN local_armazenamento l
+                ON l.local_id = e.local_id
+            WHERE e.quantidade > 0
+            ORDER BY p.nome, e.lote
+        """)
+
+        todos_estoques = cursor.fetchall()
+        
+        cursor.execute("""
+            SELECT
+                ps.pedido_saida_id,
+                ps.data_hora,
+                ps.status_pedido,
+                ps.descricao,
+                ps.rfid,
+                c.nome AS cliente,
+                GROUP_CONCAT(
+                    DISTINCT p.nome
+                    ORDER BY p.nome
+                    SEPARATOR ', '
+                ) AS produtos,
+                GROUP_CONCAT(
+                    DISTINCT COALESCE(e.lote, 'Sem lote')
+                    ORDER BY e.lote
+                    SEPARATOR ', '
+                ) AS lotes,
+                COALESCE(
+                    SUM(ips.quantidade * ips.preco_venda),
+                    0
+                ) AS valor_total
+
+            FROM pedido_saida ps
+
+            LEFT JOIN cliente c
+                ON c.cliente_id = ps.cliente_id
+
+            LEFT JOIN itempedido_saida ips
+                ON ips.pedido_saida_id = ps.pedido_saida_id
+
+            LEFT JOIN produto p
+                ON p.produto_id = ips.produto_id
+
+            LEFT JOIN estoque e
+                ON e.estoque_id = ips.estoque_id
+
+            GROUP BY
+                ps.pedido_saida_id,
+                ps.data_hora,
+                ps.status_pedido,
+                ps.descricao,
+                ps.rfid,
+                c.nome
+
+            ORDER BY ps.data_hora DESC, ps.pedido_saida_id DESC
+        """)
+
+        historico_saidas = cursor.fetchall()
+
+    except Exception as erro:
+        print(f"Erro ao carregar estoques para saída: {erro}")
+        flash("Não foi possível carregar os estoques.", "danger")
+
+    finally:
+        if cursor:
+            cursor.close()
+        if conexao:
+            conexao.close()
 
     return render_template(
-        "nova_saida.html", 
+        "nova_saida.html",
         cliente=todos_clientes,
         produtos=todos_produtos,
         funcionarios=todos_funcionarios,
         pedido_saida=historico_saidas,
-        estoques=todos_estoques    
+        estoques=todos_estoques
     )
 
 @app.route("/salvar_movimentacao_saida", methods=["POST"])
 def salvar_movimentacao_saida():
+    conexao = None
+    cursor = None
+
     try:
-        data_hora = request.form.get("data")
+        # 1. Funcionário autenticado
+        funcionario_id = session.get("funcionario_id")
 
-        estoque_id = to_int(request.form.get("estoque_id"))
+        if not funcionario_id:
+            flash("Faça login para registrar uma saída.", "warning")
+            return redirect(url_for("login"))
 
-        # Verifica se o estoque foi selecionado
-        if not estoque_id:
-            flash("Selecione um estoque válido!", "danger")
-            return redirect(url_for("nova_saida"))
+        # 2. Dados do cabeçalho
+        data_hora = request.form.get("data", "").strip()
+        cliente_id = to_int(request.form.get("cliente_id"))
+        status_pedido = request.form.get("status_pedido", "").strip().lower()
+        descricao = request.form.get("descricao", "").strip()
+        rfid = request.form.get("rfid", "").strip()
 
-        # Verifica se o estoque existe no banco
-        estoque_existente = Estoque.find_by_id(estoque_id)
+        # 3. Validações do cabeçalho
+        if not data_hora:
+            raise ValueError("Informe a data da saída.")
 
-        if not estoque_existente:
-            flash("Estoque não encontrado!", "danger")
-            return redirect(url_for("nova_saida"))
+        # Caso o formulário envie somente a data
+        if len(data_hora) == 10:
+            data_hora += " 00:00:00"
+        else:
+            data_hora = data_hora.replace("T", " ")
 
-        dados_movimentacao = {
-            "data_hora": data_hora,
-            "cliente_id": to_int(request.form.get("cliente_id")),
-            "status_pedido": request.form.get("status_pedido", "").strip(),
-            "descricao": request.form.get("descricao", "").strip(),
-            "estoque_id": estoque_id,
-            "funcionario_id": to_int(request.form.get("funcionario_id")),
-            "rfid": request.form.get("rfid", "").strip()
-        }
+        if not cliente_id or cliente_id <= 0:
+            raise ValueError("Selecione um cliente válido.")
 
-        # Verifica a disponibilidade
-        resultado_estoque = verificar_estoque(
-            estoque_existente["quantidade"]
+        if status_pedido not in ("pendente", "finalizado"):
+            raise ValueError("Status da saída inválido.")
+
+        if not rfid:
+            raise ValueError("Informe o código RFID.")
+
+        # 4. Prepara os vários produtos enviados pelo formulário
+        itens = preparar_itens_saida(
+            request.form.get("itens_json")
+        )
+      
+    
+        # 5. Abre a conexão
+        conexao = Database.connect()
+        cursor = conexao.cursor()
+
+        # Confere se o cliente existe
+        cursor.execute("""
+            SELECT cliente_id
+            FROM cliente
+            WHERE cliente_id = %s
+        """, (cliente_id,))
+
+        if not cursor.fetchone():
+            raise ValueError("O cliente selecionado não foi encontrado.")
+
+        # Guarda os estoques e as localizações dos itens
+        estoques_validos = {}
+        locais_utilizados = set()
+
+        # 6. Bloqueia e valida cada estoque selecionado
+        for item in sorted(itens, key=lambda x: x["estoque_id"]):
+
+            cursor.execute("""
+                SELECT
+                    estoque_id,
+                    produto_id,
+                    quantidade,
+                    local_id
+                FROM estoque
+                WHERE estoque_id = %s
+                FOR UPDATE
+            """, (item["estoque_id"],))
+
+            estoque = cursor.fetchone()
+
+            if not estoque:
+                raise ValueError(
+                    f"O estoque {item['estoque_id']} não foi encontrado."
+                )
+
+            estoque_id_banco = estoque[0]
+            produto_id_estoque = estoque[1]
+            quantidade_atual = estoque[2]
+            local_id = estoque[3]
+
+            # Confere se o produto pertence ao estoque selecionado
+            if item["produto_id"] != produto_id_estoque:
+                raise ValueError(
+                    "Um dos produtos não corresponde ao estoque selecionado."
+                )
+
+            # Verifica disponibilidade nas saídas finalizadas
+            if status_pedido == "finalizado":
+                if quantidade_atual < item["quantidade"]:
+                    raise ValueError(
+                        f"Estoque insuficiente para o produto "
+                        f"ID {item['produto_id']}. "
+                        f"Disponível: {quantidade_atual} unidades."
+                    )
+
+            estoques_validos[estoque_id_banco] = {
+                "produto_id": produto_id_estoque,
+                "quantidade": quantidade_atual,
+                "local_id": local_id
+            }
+
+            if local_id is not None:
+                locais_utilizados.add(local_id)
+
+        # 7. Guarda o estoque total anterior de cada produto
+        quantidades_anteriores = {}
+
+        if status_pedido == "finalizado":
+
+            produtos_unicos = set(
+                item["produto_id"] for item in itens
+            )
+
+            for produto_id in produtos_unicos:
+                cursor.execute("""
+                    SELECT quantidade
+                    FROM estoque
+                    WHERE produto_id = %s
+                    FOR UPDATE
+                """, (produto_id,))
+
+                registros = cursor.fetchall()
+
+                quantidades_anteriores[produto_id] = sum(
+                    registro[0] for registro in registros
+                )
+
+        # 8. Define os campos gerais do pedido
+        # Se houver vários estoques, o cabeçalho não representa
+        # um estoque específico. Cada item guardará seu próprio estoque_id.
+        estoque_id_pedido = (
+            itens[0]["estoque_id"] if len(itens) == 1 else None
         )
 
-        if resultado_estoque == "Estoque indisponível":
-            flash("Não existe quantidade disponível no estoque!", "danger")
-            return redirect(url_for("nova_saida"))
+        local_id_pedido = (
+            next(iter(locais_utilizados))
+            if len(locais_utilizados) == 1
+            else None
+        )
 
-        # Salva a movimentação
-        nova_saida = PedidoSaida(**dados_movimentacao)
-        nova_saida.insert()
+        # 9. Registra o cabeçalho do pedido
+        cursor.execute("""
+            INSERT INTO pedido_saida
+            (
+                data_hora,
+                status_pedido,
+                descricao,
+                rfid,
+                cliente_id,
+                local_id,
+                estoque_id,
+                funcionario_id
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        """, (
+            data_hora,
+            status_pedido,
+            descricao,
+            rfid,
+            cliente_id,
+            local_id_pedido,
+            estoque_id_pedido,
+            funcionario_id
+        ))
 
-        flash("Movimentação de saída salva com sucesso!", "success")
+        pedido_saida_id = cursor.lastrowid
+
+        # 10. Registra cada produto do pedido
+        for item in itens:
+
+            cursor.execute("""
+                INSERT INTO itempedido_saida
+                (
+                    quantidade,
+                    preco_venda,
+                    produto_id,
+                    pedido_saida_id,
+                    estoque_id
+                )
+                VALUES (%s, %s, %s, %s, %s)
+            """, (
+                item["quantidade"],
+                item["preco_venda"],
+                item["produto_id"],
+                pedido_saida_id,
+                item["estoque_id"]
+            ))
+
+            # 11. Desconta do estoque somente se estiver finalizado
+            if status_pedido == "finalizado":
+
+                nova_quantidade = (
+                    estoques_validos[item["estoque_id"]]["quantidade"]
+                    - item["quantidade"]
+                )
+
+                cursor.execute("""
+                    UPDATE estoque
+                    SET quantidade = %s
+                    WHERE estoque_id = %s
+                """, (
+                    nova_quantidade,
+                    item["estoque_id"]
+                ))
+
+                # Atualiza o valor guardado para o caso de
+                # outro item utilizar o mesmo estoque.
+                estoques_validos[item["estoque_id"]]["quantidade"] = (
+                    nova_quantidade
+                )
+
+        # 12. Confirma todas as operações
+        conexao.commit()
+
+        # 13. Notificações e alertas após a confirmação
+        if status_pedido == "finalizado":
+
+            for produto_id in set(
+                item["produto_id"] for item in itens
+            ):
+                try:
+                    produto = Produto.find_by_id(produto_id)
+                    nome_produto = produto.nome if produto else "Produto"
+
+                    quantidade_saida = sum(
+                        item["quantidade"]
+                        for item in itens
+                        if item["produto_id"] == produto_id
+                    )
+
+                    notificar_todos(
+                        tipo="saida",
+                        titulo="Saída de produto registrada",
+                        mensagem=(
+                            f"Foram retiradas {quantidade_saida} unidades "
+                            f"do produto {nome_produto} do estoque."
+                        ),
+                        link=url_for("nova_saida")
+                    )
+
+                    quantidade_total_atual = (
+                        Estoque.obter_quantidade_total(produto_id)
+                    )
+
+                    verificar_alertas_estoque(
+                        produto_id,
+                        quantidades_anteriores[produto_id],
+                        quantidade_total_atual
+                    )
+
+                except Exception as erro_notificacao:
+                    print(
+                        "Erro ao gerar notificação ou alerta: "
+                        f"{erro_notificacao}"
+                    )
+
+            flash(
+                "Pedido de saída finalizado e estoque atualizado com sucesso!",
+                "success"
+            )
+
+        else:
+            flash(
+                "Pedido de saída registrado como pendente!",
+                "success"
+            )
 
         return redirect(url_for("nova_saida"))
 
     except Exception as e:
-        flash(f"Erro ao salvar movimentação de saída: {e}", "danger")
+        if conexao:
+            conexao.rollback()
+
+        flash(
+            f"Erro ao salvar movimentação de saída: {e}",
+            "danger"
+        )
+
         return redirect(url_for("nova_saida"))
+
+    finally:
+        if cursor:
+            cursor.close()
+
+        if conexao:
+            conexao.close()
+            
+
+def verificar_alertas_estoque(produto_id, quantidade_anterior, quantidade_atual):
+    try:
+        produto = Produto.find_by_id(produto_id)
+
+        if not produto:
+            return
+
+        minimo = produto.estoque_minimo or 0
+        maximo = Estoque.obter_limite_maximo(produto_id)
+
+        nome = produto.nome
+
+        # ESTOQUE ZERADO
+        if quantidade_anterior > 0 and quantidade_atual == 0:
+
+            notificar_todos(
+                tipo="estoque_zerado",
+                titulo="Estoque zerado!",
+                mensagem=f"O produto {nome} está sem unidades disponíveis."
+            )
+
+        # ESTOQUE BAIXO
+        elif (
+            (quantidade_anterior > minimo and quantidade_atual <= minimo)
+            or
+            (quantidade_anterior == 0 and 0 < quantidade_atual <= minimo)
+        ):
+
+            notificar_todos(
+                tipo="estoque_baixo",
+                titulo="Estoque baixo!",
+                mensagem=(
+                    f"O produto {nome} está com apenas "
+                    f"{quantidade_atual} unidades. "
+                    f"Estoque mínimo: {minimo}."
+                )
+            )
+
+        # LIMITE MÁXIMO
+        if (
+            maximo is not None
+            and quantidade_anterior < maximo
+            and quantidade_atual >= maximo
+        ):
+
+            notificar_todos(
+                tipo="estoque_maximo",
+                titulo="Limite máximo de estoque atingido!",
+                mensagem=(
+                    f"O produto {nome} atingiu {quantidade_atual} unidades. "
+                    f"Capacidade máxima: {maximo}."
+                )
+            )
+
+    except Exception as erro:
+        print(f"Erro ao verificar alertas do estoque: {erro}")
 
 
 
@@ -728,25 +2203,38 @@ def listar_produtos():
     produtos = Produto.find_all() 
     return render_template('formulario_produto.html', produtos=produtos)
 
-@app.route('/cadastro_produto', methods=['GET', 'POST']) 
+@app.route('/cadastro_produto', methods=['GET'])
 def cadastro_produto():
-    if request.method == 'POST':
-        # coleta os dados
-        novo_produto = Produto(
-            nome=request.form.get('nome'),
-            categoria=request.form.get('categoria'),
-            tipo_produto=request.form.get('tipo_produto'),
-            estoque_minimo=request.form.get('estoque_minimo'),
-            validade=request.form.get('validade'),
-            lote=request.form.get('lote'),
-            localizacao=request.form.get('localizacao'),
-            RFID=request.form.get('RFID'),
-            descricao=request.form.get('descricao'),
-            fornecedor=request.form.get('fornecedor')
+    conexao = None
+    cursor = None
+
+    try:
+        conexao = Database.connect()
+        cursor = conexao.cursor(dictionary=True)
+
+        cursor.execute("""
+            SELECT local_id, rua_cor, prateleira_numero
+            FROM local_armazenamento
+            ORDER BY rua_cor, prateleira_numero
+        """)
+
+        locais = cursor.fetchall()
+
+        return render_template(
+            'formulario_produto.html',
+            locais=locais
         )
-        
-        return redirect(url_for('listar_produtos'))
-    return render_template('formulario_produto.html')
+
+    except Exception as e:
+        print(f"Erro ao carregar locais: {e}")
+        flash("Erro ao carregar os locais de armazenamento.", "erro")
+        return render_template('formulario_produto.html', locais=[])
+
+    finally:
+        if cursor:
+            cursor.close()
+        if conexao:
+            conexao.close()
 
 
 @app.route('/produto/salvar', methods=['POST'])
@@ -826,25 +2314,102 @@ def excluir_produto(produto_id):
         flash(f"Erro ao excluir produto: {e}", "erro")
     return redirect(url_for('estoque'))
 
-# Para manter a foto de perfil acompanhando por todas as telas
-'''@app.context_processor
-def injetar_foto_menu():
-    funcionario_id = session.get('funcionario_id', 6) 
-    
-    conexao = obter_conexao()
-    cursor = conexao.cursor(dictionary=True)
+# --- LOCAL NO ESTOQUE ---
+@app.route('/local_armazenamento/criar', methods=['POST'])
+def criar_local_armazenamento():
+    conexao = None
+    cursor = None
+
     try:
-        cursor.execute("SELECT caminho_arquivo FROM fotos_perfil WHERE funcionario_id = %s AND atual = TRUE", (funcionario_id,))
-        resultado_foto = cursor.fetchone()
-        
-        foto_menu = resultado_foto['caminho_arquivo'] if resultado_foto else 'static/sem_foto.jpg'
-    except:
-        foto_menu = 'static/sem_foto.jpg'
+        dados = request.get_json()
+
+        if not dados:
+            return jsonify({
+                "sucesso": False,
+                "mensagem": "Dados não enviados."
+            }), 400
+
+        rua_cor = dados.get("rua_cor", "").strip()
+        prateleira_numero = dados.get("prateleira_numero")
+
+        if not rua_cor or not prateleira_numero:
+            return jsonify({
+                "sucesso": False,
+                "mensagem": "Preencha a rua/cor e a prateleira."
+            }), 400
+
+        if len(rua_cor) > 50:
+            return jsonify({
+                "sucesso": False,
+                "mensagem": "A identificação da rua/cor deve ter até 50 caracteres."
+            }), 400
+
+        try:
+            prateleira_numero = int(prateleira_numero)
+
+            if prateleira_numero <= 0:
+                raise ValueError
+
+        except (ValueError, TypeError):
+            return jsonify({
+                "sucesso": False,
+                "mensagem": "Informe um número de prateleira válido."
+            }), 400
+
+        conexao = Database.connect()
+        cursor = conexao.cursor(dictionary=True)
+
+        # Verifica se o local já existe
+        cursor.execute("""
+            SELECT local_id
+            FROM local_armazenamento
+            WHERE rua_cor = %s
+              AND prateleira_numero = %s
+        """, (rua_cor, prateleira_numero))
+
+        existente = cursor.fetchone()
+
+        if existente:
+            return jsonify({
+                "sucesso": False,
+                "mensagem": "Esse local já está cadastrado."
+            }), 409
+
+        # Cadastra o novo local
+        cursor.execute("""
+            INSERT INTO local_armazenamento
+            (rua_cor, prateleira_numero)
+            VALUES (%s, %s)
+        """, (rua_cor, prateleira_numero))
+
+        conexao.commit()
+
+        local_id = cursor.lastrowid
+        localizacao = f"{rua_cor} - Prateleira {prateleira_numero}"
+
+        return jsonify({
+            "sucesso": True,
+            "local_id": local_id,
+            "localizacao": localizacao,
+            "mensagem": "Local cadastrado com sucesso!"
+        })
+
+    except Exception as e:
+        if conexao:
+            conexao.rollback()
+
+        print(f"Erro ao cadastrar local: {e}")
+
+        return jsonify({
+            "sucesso": False,
+            "mensagem": "Erro ao cadastrar o local."
+        }), 500
+
     finally:
-        cursor.close()
-        conexao.close()
-        
-    return dict(usuario_foto=foto_menu)'''
+        if cursor:
+            cursor.close()
+        if conexao:
+            conexao.close()
 
 
 # --- ROTAS DE SENSORES ---
@@ -1225,6 +2790,98 @@ def redefinir_senha():
         if conexao:
             conexao.close()
 
+
+# NOTIFICAÇÕES
+# LISTAR NOTIFICAÇÕES
+@app.route("/api/notificacoes", methods=["GET"])
+def listar_notificacoes():
+    funcionario_id = session.get("funcionario_id")
+
+    if not funcionario_id:
+        return jsonify({"erro": "Não autenticado"}), 401
+
+    try:
+        notificacoes = Notificacao.listar(funcionario_id)
+
+        resultado = []
+
+        for notificacao in notificacoes:
+            resultado.append({
+                "id": notificacao["id"],
+                "tipo": notificacao["tipo"],
+                "titulo": notificacao["titulo"],
+                "mensagem": notificacao["mensagem"],
+                "link": notificacao["link"],
+                "lida": bool(notificacao["lida"]),
+                "data": (
+                    notificacao["data_hora"].strftime("%d/%m/%Y %H:%M")
+                    if notificacao["data_hora"]
+                    else ""
+                )
+            })
+
+        return jsonify(resultado)
+
+    except Exception as e:
+        print(f"Erro ao listar notificações: {e}")
+        return jsonify({"erro": "Erro ao carregar notificações"}), 500
+
+
+# CONTADOR DE TODAS AS NOTIFICAÇÕES
+@app.route("/api/notificacoes/contador", methods=["GET"])
+def contador_notificacoes():
+    funcionario_id = session.get("funcionario_id")
+
+    if not funcionario_id:
+        return jsonify({"erro": "Não autenticado"}), 401
+
+    try:
+        total = Notificacao.contar_total(funcionario_id)
+        return jsonify({"total": total})
+
+    except Exception as e:
+        print(f"Erro ao contar notificações: {e}")
+        return jsonify({"erro": "Erro ao contar notificações"}), 500
+
+
+# MARCAR UMA NOTIFICAÇÃO COMO LIDA
+@app.route("/api/notificacoes/<int:id>/ler", methods=["POST"])
+def marcar_como_lida(id):
+    funcionario_id = session.get("funcionario_id")
+
+    if not funcionario_id:
+        return jsonify({"erro": "Não autenticado"}), 401
+
+    try:
+        sucesso = Notificacao.marcar_como_lida(id, funcionario_id)
+
+        if sucesso:
+            return jsonify({"sucesso": True})
+
+        return jsonify({"erro": "Notificação não encontrada"}), 404
+
+    except Exception as e:
+        print(f"Erro ao marcar notificação: {e}")
+        return jsonify({"erro": "Erro ao atualizar notificação"}), 500
+
+
+# MARCAR TODAS COMO LIDAS
+@app.route("/api/notificacoes/ler-todas", methods=["POST"])
+def marcar_todas_como_lidas():
+    funcionario_id = session.get("funcionario_id")
+
+    if not funcionario_id:
+        return jsonify({"erro": "Não autenticado"}), 401
+
+    try:
+        Notificacao.marcar_todas_como_lidas(funcionario_id)
+        return jsonify({"sucesso": True})
+
+    except Exception as e:
+        print(f"Erro ao marcar todas como lidas: {e}")
+        return jsonify({"erro": "Erro ao atualizar notificações"}), 500
+
+
 # --- ROTAS DE SUPORTE E CHATBOT ---
 @app.route('/suporte')
 def suporte():
@@ -1233,7 +2890,6 @@ def suporte():
 @app.route('/chatbot/perguntar', methods=['POST'])
 def chatbot_perguntar():
     dados = request.get_json(silent=True) or {}
-
     mensagem = dados.get('mensagem', '').strip()
 
     if not mensagem:
@@ -1264,5 +2920,179 @@ def relatorios_suporte():
         return redirect(url_for('login'))
     return render_template('relatorios_suporte.html')
 
+
+# --- IOT ---
+
+def escutar_esp32_cabo():
+
+    PORTA_COM = 'COM3'
+    BAUD_RATE = 115200
+
+    ultima_tag_rfid = None
+
+    time.sleep(3)
+
+    try:
+        esp32 = serial.Serial(
+            PORTA_COM,
+            BAUD_RATE,
+            timeout=1
+        )
+
+        print(f"[SUCESSO USB] ESP32 conectada em {PORTA_COM}")
+
+    except Exception as e:
+        print(f"[ERRO USB]: {e}")
+        return
+    
+    while True:
+
+        try:
+
+            if esp32.in_waiting > 0:
+
+                linha = esp32.readline().decode(
+                    'utf-8',
+                    errors='ignore'
+                ).strip()
+
+                if not linha:
+                    continue
+
+                print("[ESP32]", linha)
+
+                # =================================
+                # RECEBER TEMPERATURA
+                # =================================
+
+                if linha.startswith("DHT:"):
+
+                    try:
+                        dados = linha.replace("DHT:", "").split(";")
+
+                        temperatura = float(dados[0])
+                        umidade = float(dados[1])
+                        led_verde = int(dados[2])
+                        led_vermelho = int(dados[3])
+
+                        conexao = obter_conexao()
+                        cursor = conexao.cursor()
+
+                        sql = """
+                            INSERT INTO leituras
+                            (device_id, sensor, temperatura, umidade,
+                            rfid_uid, timestamp)
+                            VALUES (%s, %s, %s, %s, %s, NOW())
+                        """
+
+                        cursor.execute(sql, (
+                            'FLOWTECH_ESP32',
+                            'DHT11',
+                            temperatura,
+                            umidade,
+                            ultima_tag_rfid
+                        ))
+
+                        conexao.commit()
+
+                        print(f"[BANCO] Temperatura: {temperatura} °C")
+                        print(f"[BANCO] Umidade: {umidade}%")
+                        print(f"[LED] Verde: {led_verde} | Vermelho: {led_vermelho}")
+
+                    except Exception as erro:
+                        print("[ERRO AO SALVAR DHT11]:", erro)
+
+                    finally:
+                        if cursor:
+                            cursor.close()
+                        if conexao:
+                            conexao.close()
+
+                # =================================
+                # RECEBER RFID
+                # =================================
+
+                elif linha.startswith("RFID:"):
+
+                    tag_lida = linha.replace("RFID:", "").strip()
+
+                    ultima_tag_rfid = tag_lida
+
+                    print("[USB] RFID recebido:", tag_lida)
+
+                    conexao = obter_conexao()
+                    cursor = conexao.cursor(dictionary=True)
+
+                    try:
+
+                        query = """
+                            SELECT id, device_id, sensor, temperatura, umidade, rfid_uid,
+                                DATE_FORMAT(timestamp, '%H:%i:%s') as horario
+                            FROM leituras
+                            WHERE sensor = 'DHT11'
+                            ORDER BY timestamp DESC
+                            LIMIT %s
+                        """
+
+                        cursor.execute(query, (tag_lida,))
+                        produto = cursor.fetchone()
+
+                        if produto:
+
+                            print(
+                                f"[BANCO] {produto['nome']} | "
+                                f"{produto['localizacao']}"
+                            )
+
+                            resposta = (
+                                f"{produto['nome']};"
+                                f"{produto['localizacao']}\n"
+                            )
+
+                        else:
+
+                            print("[BANCO] Produto não encontrado.")
+
+                            resposta = "404\n"
+
+                    except mysql.connector.Error as erro:
+
+                        print("[ERRO SQL RFID]:", erro)
+                        resposta = "500\n"
+
+                    finally:
+
+                        cursor.close()
+                        conexao.close()
+
+                    esp32.write(resposta.encode('utf-8'))
+
+            time.sleep(0.05)
+
+        except Exception as e:
+
+            print("[ERRO DE CONEXÃO USB]:", e)
+
+            try:
+                esp32.close()
+            except:
+                pass
+
+            break
+
+
 if __name__ == "__main__":
-    app.run(host='0.0.0.0', port=5000, debug=True)
+
+    thread_usb = threading.Thread(
+        target=escutar_esp32_cabo,
+        daemon=True
+    )
+
+    thread_usb.start()
+
+    app.run(
+        host='0.0.0.0',
+        port=3000,
+        debug=True,
+        use_reloader=False
+    )

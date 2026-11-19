@@ -1,3 +1,4 @@
+
 from core.crud_base import CrudBase
 from core.database import Database
 from core.validator import Validator
@@ -10,13 +11,23 @@ class Estoque(CrudBase):
     fields = [
         "quantidade",
         "produto_id",
+        "local_id",
         "lote"
     ]
 
-    def __init__(self, quantidade=None, produto_id=None, lote=None, id=None, estoque_id=None):
+    def __init__(
+        self,
+        quantidade=None,
+        produto_id=None,
+        lote=None,
+        local_id=None,
+        id=None,
+        estoque_id=None
+    ):
         self.estoque_id = estoque_id if estoque_id is not None else id
         self.quantidade = quantidade
         self.produto_id = produto_id
+        self.local_id = local_id
         self.lote = lote
 
     def validate(self):
@@ -52,3 +63,45 @@ class Estoque(CrudBase):
             return super().delete(estoque_id)
 
         raise ValueError("Estoque não encontrado ou já excluído.")
+    
+    @classmethod
+    def obter_quantidade_total(cls, produto_id):
+        conexao = Database.connect()
+        cursor = conexao.cursor()
+
+        try:
+            sql = """
+                SELECT COALESCE(SUM(quantidade), 0)
+                FROM estoque
+                WHERE produto_id = %s
+            """
+            cursor.execute(sql, (produto_id,))
+            resultado = cursor.fetchone()
+
+            return resultado[0] if resultado else 0
+
+        finally:
+            cursor.close()
+            conexao.close()
+
+    @classmethod
+    def obter_limite_maximo(cls, produto_id):
+        """Busca a capacidade máxima cadastrada para o produto."""
+        conexao = Database.connect()
+        cursor = conexao.cursor()
+
+        try:
+            sql = """
+                SELECT capacidade_maxima
+                FROM limites_estoque
+                WHERE produto_id = %s
+                LIMIT 1
+            """
+            cursor.execute(sql, (produto_id,))
+            resultado = cursor.fetchone()
+
+            return resultado[0] if resultado else None
+
+        finally:
+            cursor.close()
+            conexao.close()

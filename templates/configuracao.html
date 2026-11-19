@@ -729,9 +729,19 @@
             <div class="item" onclick="abrirTela('notificacoes', this)" data-i18n="item_notificacoes">
                 Notificações
             </div>
-
             <div class="item" onclick="abrirTela('preferencias', this)" data-i18n="item_preferencias">
                 Preferências do sistema
+            </div>
+            <div class="categoria">
+                <div class="categoria-titulo" data-i18n="cat_suporte">Suporte</div>
+
+                <div class="item" onclick="window.location.href='/suporte'" data-i18n="item_ajuda">
+                    Ajuda
+                </div>
+
+                <div class="item" onclick="abrirTela('sobre', this)" data-i18n="item_sobre">
+                    Sobre o sistema
+                </div>
             </div>
 
             <div class="item" onclick="abrirTela('aparencia', this)" data-i18n="item_aparencia">
@@ -894,7 +904,8 @@
                 </div>
                 <div class="acoes">
                     <button class="botao botao-principal" onclick="salvarNotificacoes()"
-                        data-i18n="btn_salvar_notif">Salvar notificações</button>
+                        data-i18n="btn_salvar_notif">Salvar
+                        notificações</button>
                 </div>
                 <div id="mensagemNotificacoes" class="mensagem-salva" data-i18n="msg_notif_salva">
                     Notificações salvas com sucesso.
@@ -967,7 +978,8 @@
             <div class="conteudo">
                 <div class="card">
                     <p style="font-size: 14px; font-weight: normal; color: var(--texto-suave);"
-                        data-i18n="txt_sem_logs">Nenhum log recente detectado.</p>
+                        data-i18n="txt_sem_logs">
+                        Nenhum log recente detectado.</p>
                 </div>
             </div>
         </section>

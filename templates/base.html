@@ -331,6 +331,219 @@
         }
 
         /* --- REGRAS DE MODO ESCURO --- */
+
+        /* ===== CENTRAL DE NOTIFICAÇÕES ===== */
+
+        .area-notificacao {
+            position: fixed;
+            top: 18px;
+            right: 30px;
+            z-index: 10001;
+        }
+
+        .botao-sino {
+            position: relative;
+            width: 46px;
+            height: 46px;
+            border: 1px solid #e0e0e0;
+            border-radius: 50%;
+            background: #ffffff;
+            color: #007E83;
+            font-size: 21px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
+            transition: 0.2s;
+        }
+
+        .botao-sino:hover {
+            background: #e6f2f2;
+            transform: scale(1.05);
+        }
+
+        .contador-notificacoes {
+            position: absolute;
+            top: -5px;
+            right: -5px;
+            min-width: 20px;
+            height: 20px;
+            padding: 0 5px;
+            border-radius: 20px;
+            background: #dc3545;
+            color: white;
+            font-size: 11px;
+            font-weight: bold;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 2px solid white;
+        }
+
+        .contador-notificacoes.oculto {
+            display: none;
+        }
+
+        .painel-notificacoes {
+            position: absolute;
+            top: 58px;
+            right: 0;
+            width: 360px;
+            max-width: calc(100vw - 30px);
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 5px 25px rgba(0, 0, 0, 0.18);
+            border: 1px solid #e5e5e5;
+            display: none;
+            overflow: hidden;
+        }
+
+        .painel-notificacoes.aberto {
+            display: block;
+        }
+
+        .cabecalho-notificacoes {
+            padding: 16px;
+            border-bottom: 1px solid #eeeeee;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .cabecalho-notificacoes h5 {
+            margin: 0;
+            color: #007E83;
+            font-weight: 700;
+        }
+
+        .cabecalho-notificacoes small {
+            color: #777;
+        }
+
+        .marcar-todas {
+            border: none;
+            background: none;
+            color: #007E83;
+            font-size: 12px;
+            cursor: pointer;
+            font-weight: 600;
+        }
+
+        .lista-notificacoes {
+            max-height: 380px;
+            overflow-y: auto;
+        }
+
+        .item-notificacao {
+            display: flex;
+            gap: 12px;
+            padding: 14px 16px;
+            border-bottom: 1px solid #eeeeee;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+
+        .item-notificacao:hover {
+            background: #f1f8f7;
+        }
+
+        .item-notificacao.nao-lida {
+            background: #edf8f7;
+        }
+
+        .indicador-notificacao {
+            width: 9px;
+            height: 9px;
+            min-width: 9px;
+            border-radius: 50%;
+            background: #007E83;
+            margin-top: 6px;
+        }
+
+        .item-notificacao.lida .indicador-notificacao {
+            background: #cccccc;
+        }
+
+        .detalhes-notificacao {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .detalhes-notificacao h6 {
+            margin: 0 0 4px;
+            font-size: 14px;
+            color: #222;
+            font-weight: 700;
+        }
+
+        .detalhes-notificacao p {
+            margin: 0 0 5px;
+            color: #555;
+            font-size: 13px;
+            overflow-wrap: anywhere;
+        }
+
+        .detalhes-notificacao small {
+            color: #888;
+            font-size: 11px;
+        }
+
+        .sem-notificacoes {
+            text-align: center;
+            padding: 30px 15px;
+            color: #888;
+            font-size: 13px;
+        }
+
+        .rodape-notificacoes {
+            padding: 10px;
+            text-align: center;
+            font-size: 11px;
+            color: #888;
+            background: #fafafa;
+        }
+
+        body.modo-escuro .botao-sino,
+        body.modo-escuro .painel-notificacoes {
+            background: #1e1e1e;
+            color: #ffffff;
+            border-color: #444;
+        }
+
+        body.modo-escuro .detalhes-notificacao h6,
+        body.modo-escuro .detalhes-notificacao p {
+            color: #eeeeee;
+        }
+
+        body.modo-escuro .item-notificacao.nao-lida,
+        body.modo-escuro .item-notificacao:hover {
+            background: #263b3b;
+        }
+
+        body.modo-escuro .cabecalho-notificacoes,
+        body.modo-escuro .item-notificacao {
+            border-color: #444;
+        }
+
+        body.modo-escuro .rodape-notificacoes {
+            background: #252525;
+            color: #bbb;
+        }
+
+        @media (max-width: 767px) {
+            .area-notificacao {
+                top: 10px;
+                right: 15px;
+            }
+
+            .painel-notificacoes {
+                right: 0;
+                width: 330px;
+            }
+        }
+
         body.modo-escuro {
             background-color: #121212 !important;
             color: #e0e0e0 !important;
@@ -583,6 +796,48 @@
         {% if config and config.idioma == 'en-US' %}Skip to main content{% else %}Ir para o conteúdo principal{% endif
         %}
     </a>
+
+    <!-- CENTRAL DE NOTIFICAÇÕES -->
+    <div class="area-notificacao">
+
+        <button class="botao-sino" id="botaoSino" aria-label="Abrir notificações" aria-expanded="false"
+            title="Notificações">
+
+            <i class="bi bi-bell-fill"></i>
+
+            <span class="contador-notificacoes" id="contadorNotificacoes">
+                0
+            </span>
+        </button>
+
+        <div class="painel-notificacoes" id="painelNotificacoes">
+
+            <div class="cabecalho-notificacoes">
+                <div>
+                    <h5>Notificações</h5>
+                    <small>Central de avisos da Flow Tech</small>
+                </div>
+
+                <button class="marcar-todas" id="marcarTodas">
+                    Marcar todas como lidas
+                </button>
+            </div>
+
+            <div class="lista-notificacoes" id="listaNotificacoes">
+
+                <p class="sem-notificacoes">
+                    Carregando notificações...
+                </p>
+
+            </div>
+
+            <div class="rodape-notificacoes">
+                Flow Tech | Sistema de Gestão
+            </div>
+
+        </div>
+    </div>
+
 
     <!-- MENU LATERAL -->
     <aside class="sidebar" aria-label="Navegação Principal">
@@ -897,6 +1152,190 @@
                 ultimoTextoLido = "";
             });
         });
+
+
+        // ===== CENTRAL DE NOTIFICAÇÕES =====
+
+        document.addEventListener("DOMContentLoaded", () => {
+
+            const botaoSino = document.getElementById("botaoSino");
+            const painel = document.getElementById("painelNotificacoes");
+            const contador = document.getElementById("contadorNotificacoes");
+            const lista = document.getElementById("listaNotificacoes");
+            const marcarTodas = document.getElementById("marcarTodas");
+
+            if (!botaoSino || !painel || !contador || !lista) return;
+
+            // ABRIR E FECHAR PAINEL
+            botaoSino.addEventListener("click", async (event) => {
+                event.stopPropagation();
+
+                const aberto = painel.classList.toggle("aberto");
+
+                botaoSino.setAttribute("aria-expanded", aberto);
+
+                if (aberto) {
+                    await carregarNotificacoes();
+                }
+            });
+
+            document.addEventListener("click", (event) => {
+                if (!event.target.closest(".area-notificacao")) {
+                    painel.classList.remove("aberto");
+                    botaoSino.setAttribute("aria-expanded", "false");
+                }
+            });
+
+            // ATUALIZAR CONTADOR TOTAL
+            async function atualizarContador() {
+                try {
+                    const resposta = await fetch("/api/notificacoes/contador");
+
+                    if (!resposta.ok) {
+                        throw new Error("Não foi possível consultar o contador.");
+                    }
+
+                    const dados = await resposta.json();
+
+                    const total = Number(dados.total) || 0;
+
+                    contador.textContent = total > 99 ? "99+" : total;
+                    contador.classList.toggle("oculto", total === 0);
+
+                } catch (erro) {
+                    console.error("Erro no contador:", erro);
+                }
+            }
+
+            // CARREGAR LISTA
+            async function carregarNotificacoes() {
+                try {
+                    const resposta = await fetch("/api/notificacoes");
+
+                    if (!resposta.ok) {
+                        throw new Error("Não foi possível carregar as notificações.");
+                    }
+
+                    const notificacoes = await resposta.json();
+
+                    lista.innerHTML = "";
+
+                    if (!Array.isArray(notificacoes) || notificacoes.length === 0) {
+                        lista.innerHTML = `
+                    <p class="sem-notificacoes">
+                        Nenhuma notificação no momento.
+                    </p>
+                `;
+                        return;
+                    }
+
+                    notificacoes.forEach(notificacao => {
+
+                        const item = document.createElement("div");
+
+                        item.className = notificacao.lida
+                            ? "item-notificacao lida"
+                            : "item-notificacao nao-lida";
+
+                        const indicador = document.createElement("div");
+                        indicador.className = "indicador-notificacao";
+
+                        const detalhes = document.createElement("div");
+                        detalhes.className = "detalhes-notificacao";
+
+                        const titulo = document.createElement("h6");
+                        titulo.textContent = notificacao.titulo;
+
+                        const mensagem = document.createElement("p");
+                        mensagem.textContent = notificacao.mensagem;
+
+                        const data = document.createElement("small");
+                        data.textContent = notificacao.data || "";
+
+                        detalhes.append(titulo, mensagem, data);
+                        item.append(indicador, detalhes);
+
+                        item.addEventListener("click", async () => {
+                            if (!notificacao.lida) {
+                                await marcarComoLida(notificacao.id);
+                            }
+
+                            if (notificacao.link) {
+                                window.location.href = notificacao.link;
+                            }
+                        });
+
+                        lista.appendChild(item);
+                    });
+
+                } catch (erro) {
+                    console.error("Erro ao carregar notificações:", erro);
+
+                    lista.innerHTML = `
+                <p class="sem-notificacoes">
+                    Não foi possível carregar os avisos.
+                </p>
+            `;
+                }
+            }
+
+            // MARCAR UMA NOTIFICAÇÃO
+            async function marcarComoLida(id) {
+                try {
+                    const resposta = await fetch(
+                        `/api/notificacoes/${id}/ler`,
+                        { method: "POST" }
+                    );
+
+                    if (!resposta.ok) {
+                        throw new Error("Não foi possível marcar como lida.");
+                    }
+
+                    await carregarNotificacoes();
+                    await atualizarContador();
+
+                } catch (erro) {
+                    console.error("Erro ao marcar notificação:", erro);
+                }
+            }
+
+            // MARCAR TODAS COMO LIDAS
+            if (marcarTodas) {
+                marcarTodas.addEventListener("click", async () => {
+                    try {
+                        const resposta = await fetch(
+                            "/api/notificacoes/ler-todas",
+                            { method: "POST" }
+                        );
+
+                        if (!resposta.ok) {
+                            throw new Error("Não foi possível atualizar as notificações.");
+                        }
+
+                        await carregarNotificacoes();
+                        await atualizarContador();
+
+                    } catch (erro) {
+                        console.error("Erro ao marcar todas:", erro);
+                    }
+                });
+            }
+
+            // INICIALIZAÇÃO
+            carregarNotificacoes();
+            atualizarContador();
+
+            // ATUALIZA A CADA 10 SEGUNDOS
+            setInterval(() => {
+                atualizarContador();
+
+                if (painel.classList.contains("aberto")) {
+                    carregarNotificacoes();
+                }
+            }, 10000);
+
+        });
+
     </script>
 
 </body>

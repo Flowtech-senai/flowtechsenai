@@ -4,185 +4,962 @@
 <style>
     body {
         background: #cdccccc0 !important;
-        color: #ffffff !important;
+        color: #333 !important;
+    }
+
+    .card {
+        border: none;
+        border-radius: 15px;
+        margin-bottom: 18px;
+    }
+
+    .card,
+    .table {
+        color: #333 !important;
+    }
+
+    .section-title {
+        color: #007E83;
+        font-weight: 700;
+        font-size: 16px;
+    }
+
+    .main-title {
+        color: #007E83;
+        font-weight: 700;
+        letter-spacing: 1px;
+        text-align: center;
+    }
+
+    .form-label {
+        color: #555;
+        font-weight: 600;
+        font-size: 14px;
+    }
+
+    .form-control,
+    .form-select {
+        border-radius: 8px;
+    }
+
+    .btn-success {
+        background-color: #007E83;
+        border-color: #007E83;
+    }
+
+    .btn-success:hover {
+        background-color: #00666a;
+        border-color: #00666a;
+    }
+
+    .total-box {
+        background: #e8f5f3;
+        border-radius: 10px;
+        padding: 12px 18px;
+    }
+
+    .table td {
+        vertical-align: middle;
     }
 </style>
 
-<div class="container py-5 dark">
-    <h2 class="main-title mb-4" style="color: #007E83; font-weight: 700; letter-spacing: 1px;"> Nova Saída de Pedido
-    </h2>
+<div class="container py-3">
 
-    <form action="/salvar_movimentacao_saida" method="POST">
+    <h1 class="main-title mb-4">
+        {{ 'Editar pedido de saída' if modo_edicao|default(false) else 'Nova saída de pedido' }}
+    </h1>
 
-        <!-- item_pedido_saida (Itens da Saída) -->
-        <div class="card mb-4 p-4 shadow-sm">
-            <h6 class="text-muted mb-3">Itens da Saída </h6>
+    <form action="{{ url_for('editar_saida') if modo_edicao|default(false) else url_for('salvar_movimentacao_saida') }}"
+        method="POST" id="form-saida">
 
-            <!-- Formulário inferior para adicionar itens temporários à tabela -->
-            <div class="row g-2 align-items-end mt-3">
-                <div class="col-md">
-                    <label class="form-label text-muted small">Selecione o Medicamento</label>
-                    <select id="select-medicamento" class="form-select">
-                        <option value="">Selecione...</option>
-                        {% for p in produtos %}
-                        <!-- apenas produto cadastrados podem estar nesse campo -->
-                        <option value="{{ p.produto_id or p.id }}">{{ p.nome }} (Estoque: {{ p.quantidade }})
-                        </option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div class="col-md">
-                    <label class="form-label text-muted small">Qtd:</label>
-                    <input type="number" id="input-quantidade" class="form-control bg-light" min="1">
-                </div>
-                <div class="col-md">
-                    <label class="form-label text-muted small">Preço Venda:</label>
-                    <input type="number" id="input-preco_venda" class="form-control bg-light" step="0.01">
-                </div>
-            </div>
-        </div>
+        {% if modo_edicao %}
+        <input type="hidden" name="pedido_id" value="{{ pedido_edicao.pedido_saida_id }}">
+        {% endif %}
 
-        <!-- pedido_saida (Cabeçalho) -->
-        <div class="card mb-4 p-4 shadow-sm">
-            <h6 class="text-muted mb-3">Pedido Saída</h6>
+        <!-- DADOS GERAIS -->
+        <div class="card p-3 shadow-sm">
+
+            <h6 class="section-title mb-3">
+                <i class="bi bi-clipboard-data"></i>
+                Dados da saída
+            </h6>
+
             <div class="row g-3">
-                <div class="col-md-4 label-pedido">
-                    <label class="form-label">Cliente / Destinatário:</label>
-                    <select name="cliente_id" class="form-select bg-light" required>
-                        <option value="">Selecione o Cliente...</option>
-                        {% for c in cliente %}
-                        <!-- apenas clientes cadastrdos podem estar nesse campo -->
-                        <option value="{{ c.cliente_id or c.id }}">{{ c.nome }}</option>
-                        {% endfor %}
-                        <option value="descarte">Descarte</option>
-                    </select>
-                </div>
-                <div class="col-md-4 label-pedido">
-                    <label class="form-label">Data de Saída:</label>
-                    <input type="date" name="data" class="form-control bg-light" required>
-                </div>
-                <div class="col-md-4 label-pedido">
-                    <label class="form-label">Status da Saída:</label>
-                    <select name="status_pedido" class="form-select">
-                        <option value="Pendente">Pendente</option>
-                        <option value="Finalizado">Finalizado / Dispensado</option>
-                    </select>
-                </div>
-                <div class="col-md-6 label-pedido">
-                    <label class="form-label">Descrição / Motivo da Saída:</label>
-                    <textarea name="descricao" class="form-control bg-light" rows="2"
-                        placeholder="Ex:  baixa por vencimento..."></textarea>
-                </div>
-
-
 
                 <div class="col-md-4">
-                    <label class="form-label">Estoque:</label>
+                    <label class="form-label">Cliente / Destinatário:</label>
 
-                    <select name="estoque_id" class="form-select bg-light" required>
-                        <option value="">Selecione o estoque...</option>
+                    <select name="cliente_id" class="form-select bg-light" required>
+                        <option value="">Selecione o cliente...</option>
 
-                        {% for e in estoques %}
-                        <option value="{{ e.estoque_id }}">
-                            Lote: {{ e.lote }} | Quantidade: {{ e.quantidade }}
+                        {% for c in cliente %}
+                        <option value="{{ c.cliente_id or c.id }}" {% if modo_edicao and (c.cliente_id or
+                            c.id)|string==pedido_edicao.cliente_id|string %}selected{% endif %}>
+                            {{ c.nome }}
                         </option>
                         {% endfor %}
                     </select>
                 </div>
 
-                <div class="col-md-3">
-                    <label class="form-label">Funcionário Responsável:</label>
-                    <select name="funcionario_id" class="form-select bg-light" required>
-                        <option value="">Selecione o Funcionário...</option>
-                        {% for func in funcionarios %}
-                        <!-- busca o funcionário logado no site e retorn o nome no campos 'responsável' -->
-                        <option value="{{ func.id or func.funcionario_id }}">{{ func.nome }}</option>
+                <div class="col-md-4">
+                    <label class="form-label">Data da saída:</label>
+
+                    <input type="date" name="data" class="form-control bg-light" required
+                        value="{{ pedido_edicao.data_form if modo_edicao else '' }}">
+                </div>
+
+                <div class="col-md-4">
+                    <label class="form-label">Status do pedido:</label>
+
+                    <select name="status_pedido" class="form-select bg-light" required>
+                        <option value="Pendente" {% if modo_edicao and pedido_edicao.status_pedido=='Pendente'
+                            %}selected{% endif %}>
+                            Pendente
+                        </option>
+
+                        <option value="Finalizado" {% if modo_edicao and pedido_edicao.status_pedido=='Finalizado'
+                            %}selected{% endif %}>
+                            Finalizado
+                        </option>
+                    </select>
+                </div>
+
+                <div class="col-md-8">
+                    <label class="form-label">Descrição / Motivo:</label>
+
+                    <textarea name="descricao" class="form-control bg-light" rows="2" maxlength="250"
+                        placeholder="Digite o motivo da saída...">{{ pedido_edicao.descricao if modo_edicao else '' }}</textarea>
+                </div>
+
+                <div class="col-md-4">
+                    <label class="form-label">RFID do pedido:</label>
+
+                    <input type="text" name="rfid" id="input-rfid" class="form-control bg-light"
+                        placeholder="Aproxime a tag ou digite" value="{{ pedido_edicao.rfid if modo_edicao else '' }}"
+                        required>
+                </div>
+
+            </div>
+        </div>
+
+
+        <!-- PRODUTOS DA SAÍDA -->
+        <div class="card p-3 shadow-sm">
+
+            <h6 class="section-title mb-2">
+                <i class="bi bi-box-seam"></i>
+                Produtos da saída
+            </h6>
+
+            <p class="text-muted small mb-3">
+                Selecione o medicamento, escolha o lote de origem,
+                informe a quantidade e o preço de venda.
+                Você pode adicionar vários produtos ao mesmo pedido.
+            </p>
+
+            <div class="row g-3 align-items-end">
+
+                <!-- PRODUTO -->
+                <div class="col-md-6">
+                    <label class="form-label">Medicamento:</label>
+
+                    <select id="produto-select" class="form-select bg-light">
+                        <option value="">Selecione um medicamento...</option>
+
+                        {% for produto in produtos %}
+                        <option value="{{ produto.produto_id }}" data-nome="{{ produto.nome }}">
+                            {{ produto.nome }} - ID {{ produto.produto_id }}
+                        </option>
                         {% endfor %}
                     </select>
                 </div>
 
+                <!-- PRODUTO IDENTIFICADO -->
                 <div class="col-md-6">
-                    <label class="form-label text-muted small">Código RFID:</label>
-                    <input type="text" name="rfid" id="input-rfid" class="form-control bg-light" required
-                        placeholder="Aproxime a tag ou digite">
+                    <label class="form-label">Produto selecionado:</label>
+
+                    <input type="text" id="produto-identificado" class="form-control bg-light"
+                        placeholder="Selecione um medicamento" readonly>
                 </div>
+
+                <!-- ESTOQUE / LOTE -->
+                <div class="col-md-8">
+                    <label class="form-label">Lote e localização:</label>
+
+                    <select id="estoque-select" class="form-select bg-light" disabled>
+
+                        <option value="">Primeiro selecione um medicamento...</option>
+
+                        {% for e in estoques %}
+                        <option value="{{ e.estoque_id }}" data-produto="{{ e.produto_id }}"
+                            data-quantidade="{{ e.quantidade }}" data-lote="{{ e.lote or '' }}"
+                            data-local="{{ e.rua_cor or 'Sem localização' }}"
+                            data-prateleira="{{ e.prateleira_numero or '' }}">
+
+                            Lote: {{ e.lote or 'Sem lote' }} |
+                            {{ e.rua_cor or 'Sem localização' }} |
+                            Prateleira {{ e.prateleira_numero or '-' }} |
+                            Quantidade: {{ e.quantidade }}
+
+                        </option>
+                        {% endfor %}
+
+                    </select>
+                </div>
+
+                <!-- QUANTIDADE -->
+                <div class="col-md-4">
+                    <label class="form-label">Quantidade:</label>
+
+                    <input type="number" id="input-qtd" class="form-control bg-light" min="1" step="1"
+                        placeholder="Quantidade" disabled>
+
+                    <small id="disponibilidade" class="text-muted"></small>
+                </div>
+
+                <!-- PREÇO -->
+                <div class="col-md-4">
+                    <label class="form-label">Preço de venda unitário:</label>
+
+                    <input type="number" id="input-preco" class="form-control bg-light" min="0" step="0.01"
+                        placeholder="0,00">
+                </div>
+
+                <!-- ADICIONAR -->
+                <div class="col-md-8 text-end">
+
+                    <button type="button" id="btn-adicionar-item" class="btn btn-outline-success rounded-pill px-4">
+
+                        <i class="bi bi-plus-circle"></i>
+                        Adicionar produto
+
+                    </button>
+
+                </div>
+
             </div>
+
+            <hr class="my-3">
+
+            <!-- LISTA -->
+            <div class="d-flex justify-content-between align-items-center mb-3">
+
+                <h6 class="section-title mb-0">Produtos adicionados</h6>
+
+                <span class="badge bg-secondary" id="contador-itens">
+                    0 produtos
+                </span>
+
+            </div>
+
+            <div class="table-responsive">
+
+                <table class="table table-striped table-hover align-middle">
+
+                    <thead>
+                        <tr>
+                            <th>Produto</th>
+                            <th>Quantidade</th>
+                            <th>Disponível</th>
+                            <th>Preço unitário</th>
+                            <th>Total</th>
+                            <th>Lote</th>
+                            <th>Localização</th>
+                            <th>Ação</th>
+                        </tr>
+                    </thead>
+
+                    <tbody id="lista-itens">
+                        <tr>
+                            <td colspan="8" class="text-center text-muted py-4">
+                                Nenhum produto adicionado.
+                            </td>
+                        </tr>
+                    </tbody>
+
+                </table>
+
+            </div>
+
+            <!-- TOTAL -->
+            <div class="d-flex justify-content-end mt-2">
+
+                <div class="total-box text-end">
+
+                    <small class="text-muted">Total do pedido</small>
+
+                    <h4 class="fw-bold mb-0" style="color: #007E83;">
+                        R$ <span id="total-pedido">0,00</span>
+                    </h4>
+
+                </div>
+
+            </div>
+
+            <input type="hidden" name="itens_json" id="itens-json">
+
         </div>
 
-        <!-- Formulário do local -->
-        <div class="card mb-4 p-4 shadow-sm">
-            <h6 class="text-muted mb-3">Destino final</h6>
 
-            <div class="row g-2 align-items-end mt-3">
-                <div class="col-md-3">
-                    <label class="form-label text-muted small">CEP:</label>
-                    <input type="number" name="cep" class="form-control bg-light" required placeholder="escreva aqui">
-                </div>
-                <div class="col-md-3">
-                    <label class="form-label text-muted small">Número do endereço:</label>
-                    <input type="number" name="numero" class="form-control bg-light" required step="1"
-                        placeholder="Ex: 3">
-                </div>
-                <div class="col-md-3">
-                    <label class="form-label text-muted small">cidade:</label>
-                    <input type="text" name="cidade" class="form-control bg-light" required
-                        placeholder="Escreva aqui...">
-                </div>
-                <div class="col-md-3">
-                    <label class="form-label text-muted small">Bairro:</label>
-                    <input type="text" name="bairro" class="form-control bg-light" required
-                        placeholder="Escreva aqui...">
-                </div>
-            </div>
+        <!-- BOTÕES -->
+        <div class="d-flex justify-content-end gap-2 flex-wrap mb-4">
+
+            <a href="{{ url_for('menu_pedidos') }}" class="btn btn-outline-danger px-3 rounded-pill shadow-sm">
+
+                <i class="bi bi-x-circle"></i>
+                Cancelar
+
+            </a>
+
+            <button type="submit" class="btn btn-success px-4 rounded-pill shadow-sm fw-bold">
+
+                <i class="bi bi-check-circle"></i>
+
+                {{ 'Atualizar pedido de saída' if modo_edicao else 'Salvar pedido de saída' }}
+
+            </button>
+
         </div>
 
-
-
-        <div class="table-responsive">
-            <table class="table table-striped">
-                <thead>
-                    <tr>
-                        <th>Ações</th>
-                        <th>ID Item</th>
-                        <th>Status</th>
-                        <th>Quantidade</th>
-                        <th>Preço Venda Unit.</th>
-                        <th>Total Item</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for pedido in pedido_saida %}
-                    <tr>
-                        <td>
-                            <button type="button" class="btn btn-sm btn-primary"><i class="bi bi-pencil"></i></button>
-                            <button type="button" class="btn btn-sm btn-danger"><i class="bi bi-trash"></i></button>
-                        </td>
-                        <td>{{ pedido.pedido_id or pedido.id }}</td>
-                        <td><span class="badge bg-warning">{{ pedido.status_pedido }}</span></td>
-                        <td>{{ pedido.quantidade }}</td>
-                        <td>R$ {{ pedido.preco_venda }}</td>
-                    </tr>
-                    {% else %}
-                    <tr>
-                        <td colspan="6" class="text-center text-muted py-3">Nenhum medicamento adicionado a esta
-                            saída.</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-
-
-            <!-- Botões de Ação Inferiores -->
-            <div class="text-end">
-                <a href="{{ url_for('menu_pedidos') }}"
-                    class="btn btn-outline-danger me-2 rounded-pill fw-bold shadow-sm">Cancelar</a>
-                <button type="button" class="btn btn-outline-secondary me-2 rounded-pill fw-bold shadow-sm">Salvar
-                    Rascunho</button>
-                <button type="submit" class="btn btn-success px-4 rounded-pill fw-bold shadow-sm">Finalizar
-                    Saída</button>
-            </div>
-        </div>
     </form>
+
+    <!-- HISTÓRICO DE PEDIDOS DE SAÍDA -->
+    <div class="card shadow-sm border-0 mt-3">
+
+        <div class="card-header bg-white py-3">
+            <h6 class="section-title mb-0">
+                <i class="bi bi-clock-history"></i>
+                Histórico de pedidos de saída
+            </h6>
+        </div>
+
+        <div class="card-body">
+
+            <div class="table-responsive">
+
+                <table class="table table-hover table-striped align-middle">
+
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Data</th>
+                            <th>Cliente</th>
+                            <th>Produtos</th>
+                            <th>Valor total</th>
+                            <th>Lotes</th>
+                            <th>Status</th>
+                            <th>Ações</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+
+                        {% for pedido in pedido_saida %}
+
+                        <tr>
+                            <td>#{{ pedido.pedido_saida_id }}</td>
+
+                            <td>
+                                {{ pedido.data_hora.strftime('%d/%m/%Y %H:%M')
+                                if pedido.data_hora else '-' }}
+                            </td>
+
+                            <td>{{ pedido.cliente or 'Não informado' }}</td>
+
+                            <td>{{ pedido.produtos or 'Sem produtos' }}</td>
+
+                            <td class="fw-semibold">
+                                R$ {{ "%.2f"|format(pedido.valor_total|float)|replace('.', ',') }}
+                            </td>
+
+                            <td>{{ pedido.lotes or 'Sem lote' }}</td>
+
+                            <td>
+                                {% if pedido.status_pedido|lower == 'finalizado' %}
+                                <span class="badge bg-success">
+                                    Finalizado
+                                </span>
+                                {% else %}
+                                <span class="badge bg-warning text-dark">
+                                    Pendente
+                                </span>
+                                {% endif %}
+                            </td>
+
+                            <td>
+                                <div class="d-flex gap-2">
+
+                                    <!-- EDITAR -->
+                                    <a href="{{ url_for('editar_saida', pedido_id=pedido.pedido_saida_id) }}"
+                                        class="btn btn-sm btn-outline-primary" title="Editar pedido">
+                                        <i class="bi bi-pencil-square"></i>
+                                    </a>
+
+                                    <!-- EXCLUIR -->
+                                    <form action="{{ url_for('excluir_saida', pedido_id=pedido.pedido_saida_id) }}"
+                                        method="POST"
+                                        onsubmit="return confirm('Deseja realmente excluir este pedido de saída?');">
+
+                                        <button type="submit" class="btn btn-sm btn-outline-danger"
+                                            title="Excluir pedido">
+                                            <i class="bi bi-trash"></i>
+                                        </button>
+
+                                    </form>
+
+                                </div>
+                            </td>
+
+                        </tr>
+
+                        {% else %}
+
+                        <tr>
+                            <td colspan="8" class="text-center text-muted py-4">
+                                <i class="bi bi-inbox fs-3 d-block mb-2"></i>
+                                Nenhum pedido de saída cadastrado.
+                            </td>
+                        </tr>
+
+                        {% endfor %}
+
+                    </tbody>
+                </table>
+
+            </div>
+        </div>
+    </div>
 </div>
+
+
+<!-- DADOS DO PEDIDO PARA EDIÇÃO -->
+<script type="application/json" id="dados-edicao">
+    {{
+        {
+            "modo_edicao": modo_edicao|default(false),
+            "status": pedido_edicao.status_pedido|default(''),
+            "itens": itens_edicao|default([])
+        }|tojson
+    }}
+</script>
+
+<!-- JAVASCRIPT -->
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+
+        // ELEMENTOS DO FORMULÁRIO
+        const formulario = document.getElementById("form-saida");
+
+        const produtoSelect = document.getElementById("produto-select");
+        const produtoNome = document.getElementById("produto-identificado");
+
+        const estoqueSelect = document.getElementById("estoque-select");
+        const quantidade = document.getElementById("input-qtd");
+        const preco = document.getElementById("input-preco");
+
+        const disponibilidade = document.getElementById("disponibilidade");
+
+        const botaoAdicionar = document.getElementById("btn-adicionar-item");
+        const lista = document.getElementById("lista-itens");
+        const campoItens = document.getElementById("itens-json");
+
+        const totalPedido = document.getElementById("total-pedido");
+        const contadorItens = document.getElementById("contador-itens");
+
+
+        // DADOS DO MODO DE EDIÇÃO
+        const dadosEdicao = JSON.parse(
+            document.getElementById("dados-edicao").textContent
+        );
+
+        const modoEdicao = dadosEdicao.modo_edicao;
+
+        const statusPedidoAtual = String(
+            dadosEdicao.status || ""
+        ).toLowerCase();
+
+        const itensIniciais = (dadosEdicao.itens || []).map(item => ({
+            produto_id: Number(item.produto_id),
+            estoque_id: Number(item.estoque_id),
+            nome: item.nome || "",
+            quantidade: Number(item.quantidade),
+            preco_venda: Number(item.preco_venda),
+            lote: item.lote || "",
+            local: item.rua_cor || "Sem localização",
+            prateleira: item.prateleira_numero || ""
+        }));
+
+
+        let itens = [];
+        let indiceEdicao = null;
+
+
+        // GUARDA TODOS OS ESTOQUES
+        const todosEstoques = Array.from(estoqueSelect.options)
+            .filter(opcao => opcao.value !== "")
+            .map(opcao => {
+
+                const estoqueId = Number(opcao.value);
+
+                const quantidadeDoPedido = itensIniciais
+                    .filter(item => item.estoque_id === estoqueId)
+                    .reduce((soma, item) => soma + item.quantidade, 0);
+
+                let disponivel = Number(opcao.dataset.quantidade);
+
+                // Recupera temporariamente a quantidade do pedido finalizado.
+                if (modoEdicao && statusPedidoAtual === "finalizado") {
+                    disponivel += quantidadeDoPedido;
+                }
+
+                return {
+                    estoque_id: estoqueId,
+                    produto_id: Number(opcao.dataset.produto),
+                    quantidade: disponivel,
+                    lote: opcao.dataset.lote || "",
+                    local: opcao.dataset.local || "Sem localização",
+                    prateleira: opcao.dataset.prateleira || ""
+                };
+            });
+
+
+        // SELECIONAR PRODUTO
+        produtoSelect.addEventListener("change", function () {
+
+            const opcao = produtoSelect.options[produtoSelect.selectedIndex];
+
+            produtoNome.value = opcao.dataset.nome || "";
+
+            estoqueSelect.innerHTML =
+                '<option value="">Selecione o lote...</option>';
+
+            estoqueSelect.disabled = true;
+
+            quantidade.value = "";
+            quantidade.disabled = true;
+            quantidade.removeAttribute("max");
+
+            disponibilidade.textContent = "";
+
+            if (!produtoSelect.value) {
+                produtoNome.value = "";
+                return;
+            }
+
+            const estoquesProduto = todosEstoques.filter(
+                estoque => estoque.produto_id === Number(produtoSelect.value)
+            );
+
+            if (estoquesProduto.length === 0) {
+                estoqueSelect.innerHTML =
+                    '<option value="">Nenhum estoque disponível</option>';
+                return;
+            }
+
+            estoquesProduto.forEach(estoque => {
+
+                const option = document.createElement("option");
+
+                option.value = estoque.estoque_id;
+                option.dataset.quantidade = estoque.quantidade;
+                option.dataset.lote = estoque.lote;
+                option.dataset.local = estoque.local;
+                option.dataset.prateleira = estoque.prateleira;
+
+                option.textContent =
+                    `Lote: ${estoque.lote || "Sem lote"} | ` +
+                    `${estoque.local} | ` +
+                    `Prateleira ${estoque.prateleira || "-"} | ` +
+                    `Quantidade: ${estoque.quantidade}`;
+
+                estoqueSelect.appendChild(option);
+
+            });
+
+            estoqueSelect.disabled = false;
+
+        });
+
+
+        // SELECIONAR ESTOQUE
+        estoqueSelect.addEventListener("change", function () {
+
+            const opcao = estoqueSelect.options[estoqueSelect.selectedIndex];
+
+            quantidade.value = "";
+            quantidade.removeAttribute("max");
+
+            if (!estoqueSelect.value) {
+                quantidade.disabled = true;
+                disponibilidade.textContent = "";
+                return;
+            }
+
+            const disponivel = Number(opcao.dataset.quantidade);
+
+            quantidade.disabled = false;
+            quantidade.max = disponivel;
+
+            disponibilidade.textContent =
+                `Disponível neste estoque: ${disponivel} unidades`;
+
+        });
+
+
+        // LIMPAR CAMPOS
+        function limparCampos() {
+
+            produtoSelect.value = "";
+            produtoNome.value = "";
+
+            estoqueSelect.innerHTML =
+                '<option value="">Primeiro selecione um medicamento...</option>';
+
+            estoqueSelect.disabled = true;
+
+            quantidade.value = "";
+            quantidade.disabled = true;
+            quantidade.removeAttribute("max");
+
+            preco.value = "";
+            disponibilidade.textContent = "";
+
+            indiceEdicao = null;
+
+            botaoAdicionar.innerHTML =
+                '<i class="bi bi-plus-circle"></i> Adicionar produto';
+
+        }
+
+
+        // EDITAR ITEM
+        function preencherCampos(indice) {
+
+            const item = itens[indice];
+
+            produtoSelect.value = String(item.produto_id);
+            produtoSelect.dispatchEvent(new Event("change"));
+
+            produtoNome.value = item.nome;
+
+            estoqueSelect.value = String(item.estoque_id);
+            estoqueSelect.dispatchEvent(new Event("change"));
+
+            quantidade.value = item.quantidade;
+            preco.value = item.preco_venda;
+
+            indiceEdicao = indice;
+
+            botaoAdicionar.innerHTML =
+                '<i class="bi bi-check-circle"></i> Atualizar produto';
+
+            quantidade.focus();
+
+        }
+
+
+        // ATUALIZAR TABELA
+        function atualizarTabela() {
+
+            lista.innerHTML = "";
+
+            if (itens.length === 0) {
+
+                lista.innerHTML = `
+                <tr>
+                    <td colspan="8" class="text-center text-muted py-4">
+                        Nenhum produto adicionado.
+                    </td>
+                </tr>
+            `;
+
+            }
+
+            itens.forEach((item, indice) => {
+
+                const linha = document.createElement("tr");
+
+                const valores = [
+                    item.nome,
+                    item.quantidade,
+                    item.disponivel,
+                    "R$ " + item.preco_venda.toFixed(2),
+                    "R$ " + (item.quantidade * item.preco_venda).toFixed(2),
+                    item.lote || "Sem lote",
+                    item.local
+                ];
+
+                valores.forEach(valor => {
+
+                    const coluna = document.createElement("td");
+                    coluna.textContent = valor;
+                    linha.appendChild(coluna);
+
+                });
+
+
+                // AÇÕES
+                const colunaAcao = document.createElement("td");
+
+                const grupoBotoes = document.createElement("div");
+                grupoBotoes.className = "d-flex gap-1";
+
+                const botaoEditar = document.createElement("button");
+
+                botaoEditar.type = "button";
+                botaoEditar.className = "btn btn-sm btn-outline-primary";
+                botaoEditar.innerHTML =
+                    '<i class="bi bi-pencil-square"></i>';
+
+                botaoEditar.addEventListener("click", function () {
+                    preencherCampos(indice);
+                });
+
+
+                const botaoRemover = document.createElement("button");
+
+                botaoRemover.type = "button";
+                botaoRemover.className = "btn btn-sm btn-outline-danger";
+                botaoRemover.innerHTML =
+                    '<i class="bi bi-trash"></i>';
+
+                botaoRemover.addEventListener("click", function () {
+
+                    if (!confirm("Deseja remover este produto da saída?")) {
+                        return;
+                    }
+
+                    itens.splice(indice, 1);
+
+                    if (indiceEdicao === indice) {
+                        limparCampos();
+                    } else if (
+                        indiceEdicao !== null &&
+                        indice < indiceEdicao
+                    ) {
+                        indiceEdicao--;
+                    }
+
+                    atualizarTabela();
+
+                });
+
+
+                grupoBotoes.appendChild(botaoEditar);
+                grupoBotoes.appendChild(botaoRemover);
+
+                colunaAcao.appendChild(grupoBotoes);
+                linha.appendChild(colunaAcao);
+
+                lista.appendChild(linha);
+
+            });
+
+
+            // TOTAL DO PEDIDO
+            const total = itens.reduce(
+                (soma, item) =>
+                    soma + item.quantidade * item.preco_venda,
+                0
+            );
+
+            totalPedido.textContent = total.toLocaleString("pt-BR", {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+            });
+
+
+            // CONTADOR
+            contadorItens.textContent =
+                itens.length +
+                (itens.length === 1 ? " produto" : " produtos");
+
+
+            // DADOS ENVIADOS AO FLASK
+            campoItens.value = JSON.stringify(
+                itens.map(item => ({
+                    produto_id: item.produto_id,
+                    estoque_id: item.estoque_id,
+                    quantidade: item.quantidade,
+                    preco_venda: item.preco_venda
+                }))
+            );
+
+        }
+
+
+        // ADICIONAR OU ATUALIZAR PRODUTO
+        botaoAdicionar.addEventListener("click", function () {
+
+            if (!produtoSelect.value) {
+                alert("Selecione um medicamento.");
+                produtoSelect.focus();
+                return;
+            }
+
+            if (!estoqueSelect.value) {
+                alert("Selecione o lote e a localização.");
+                estoqueSelect.focus();
+                return;
+            }
+
+            const estoqueSelecionado = todosEstoques.find(
+                estoque =>
+                    estoque.estoque_id === Number(estoqueSelect.value)
+            );
+
+            if (!estoqueSelecionado) {
+                alert("Estoque selecionado inválido.");
+                return;
+            }
+
+            if (!quantidade.value || preco.value === "") {
+                alert("Informe a quantidade e o preço de venda.");
+                return;
+            }
+
+            const qtd = Number(quantidade.value);
+            const valor = Number(preco.value);
+
+            if (
+                !Number.isInteger(qtd) ||
+                qtd <= 0 ||
+                !Number.isFinite(valor) ||
+                valor < 0
+            ) {
+                alert("Confira a quantidade e o preço de venda.");
+                return;
+            }
+
+            if (qtd > estoqueSelecionado.quantidade) {
+                alert(
+                    `Quantidade superior ao estoque disponível. ` +
+                    `Disponível: ${estoqueSelecionado.quantidade}.`
+                );
+                return;
+            }
+
+            const item = {
+
+                produto_id: estoqueSelecionado.produto_id,
+                estoque_id: estoqueSelecionado.estoque_id,
+
+                nome: produtoNome.value,
+                quantidade: qtd,
+                preco_venda: valor,
+
+                disponivel: estoqueSelecionado.quantidade,
+                lote: estoqueSelecionado.lote,
+
+                local: estoqueSelecionado.local +
+                    " - Prateleira " +
+                    (estoqueSelecionado.prateleira || "-")
+
+            };
+
+
+            // IMPEDIR ESTOQUE DUPLICADO
+            const duplicado = itens.some((existente, indice) => {
+
+                return (
+                    indice !== indiceEdicao &&
+                    existente.estoque_id === item.estoque_id
+                );
+
+            });
+
+            if (duplicado) {
+                alert(
+                    "Este lote já foi adicionado. " +
+                    "Edite o item existente para alterar sua quantidade."
+                );
+                return;
+            }
+
+
+            // ADICIONAR OU ATUALIZAR
+            if (indiceEdicao !== null) {
+                itens[indiceEdicao] = item;
+            } else {
+                itens.push(item);
+            }
+
+            atualizarTabela();
+            limparCampos();
+
+        });
+
+
+        // VALIDAR ENVIO DO FORMULÁRIO
+        formulario.addEventListener("submit", function (evento) {
+
+            if (itens.length === 0) {
+
+                evento.preventDefault();
+                alert("Adicione pelo menos um produto à saída.");
+                return;
+
+            }
+
+            if (indiceEdicao !== null) {
+
+                evento.preventDefault();
+
+                alert(
+                    "Clique em 'Atualizar produto' antes de salvar o pedido."
+                );
+
+                return;
+
+            }
+
+            campoItens.value = JSON.stringify(
+                itens.map(item => ({
+                    produto_id: item.produto_id,
+                    estoque_id: item.estoque_id,
+                    quantidade: item.quantidade,
+                    preco_venda: item.preco_venda
+                }))
+            );
+
+        });
+
+
+        // CARREGAR ITENS EXISTENTES NA EDIÇÃO
+        if (modoEdicao) {
+
+            itensIniciais.forEach(item => {
+
+                const estoque = todosEstoques.find(
+                    e => e.estoque_id === item.estoque_id
+                );
+
+                if (!estoque) {
+                    console.warn(
+                        "Estoque não encontrado:",
+                        item.estoque_id
+                    );
+                    return;
+                }
+
+                itens.push({
+                    ...item,
+                    disponivel: estoque.quantidade,
+                    local: item.local +
+                        " - Prateleira " +
+                        (item.prateleira || "-")
+                });
+
+            });
+
+        }
+
+
+        // INICIALIZAR TABELA
+        atualizarTabela();
+
+    });
+</script>
+
 
 {% endblock %}

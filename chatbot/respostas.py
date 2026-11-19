@@ -2,7 +2,6 @@
 import unicodedata
 import re
 
-
 # ==========================================
 # NORMALIZAÇÃO DE TEXTO
 # ==========================================
@@ -26,7 +25,6 @@ def normalizar_texto(texto):
     texto = re.sub(r"\s+", " ", texto)
 
     return texto.strip()
-
 
 # ==========================================
 # BASE DE CONHECIMENTO DO FLOWTECH
@@ -56,12 +54,11 @@ BASE_CONHECIMENTO = {
             "produto perto de vencer",
             "validade dos produtos"
         ],
-
+        
         "resposta": (
             "Sim! O sistema emite alertas para produtos próximos do "
             "vencimento, considerando um período de até 30 dias antes "
             "da data de validade, conforme definido nos requisitos.\n\n"
-
             "Além disso, a gestão por lotes e a obrigatoriedade de "
             "informar a validade permitem maior controle e "
             "rastreabilidade dos itens armazenados."
@@ -87,7 +84,6 @@ BASE_CONHECIMENTO = {
         "resposta": (
             "O sistema possui alertas de reposição que podem notificar "
             "quando um produto atinge níveis críticos de estoque.\n\n"
-
             "Esses alertas podem considerar a movimentação de entrada "
             "e saída, o histórico de consumo e as divergências de "
             "inventário, auxiliando no planejamento das reposições "
@@ -108,12 +104,11 @@ BASE_CONHECIMENTO = {
             "filiais",
             "outras unidades"
         ],
-
+        
         "resposta": (
             "O FlowTech foi planejado para centralizar as informações "
             "e permitir o gerenciamento integrado de estoques em "
             "diferentes unidades.\n\n"
-
             "O controle pode envolver registros de movimentações, "
             "localização e histórico por produto e lote, contribuindo "
             "para a consistência das informações."
@@ -141,7 +136,6 @@ BASE_CONHECIMENTO = {
             "Em situações de falha de conexão, os procedimentos de "
             "recuperação e sincronização dependem dos recursos "
             "implementados na aplicação e da infraestrutura utilizada.\n\n"
-
             "Se a conexão cair durante uma operação, evite repetir "
             "o registro sem antes verificar se ele foi salvo, para "
             "não gerar duplicidade."
@@ -170,7 +164,6 @@ BASE_CONHECIMENTO = {
             "A equipe responsável pode utilizar os registros e "
             "informações disponíveis para investigar inconsistências "
             "e falhas.\n\n"
-
             "Você também pode entrar em contato pelo e-mail "
             "suporte@flowtech.local ou consultar os canais de "
             "atendimento apresentados nesta página."
@@ -193,7 +186,6 @@ BASE_CONHECIMENTO = {
         "resposta": (
             "Sim! O sistema permite a rastreabilidade dos produtos "
             "por lote, registrando as etapas de movimentação.\n\n"
-
             "Isso possibilita acompanhar informações desde o "
             "recebimento e as movimentações internas até a saída "
             "e o destino registrado para o produto."
@@ -221,7 +213,6 @@ BASE_CONHECIMENTO = {
             "No registro de entrada, as informações do lote e da "
             "validade devem ser preenchidas conforme os campos "
             "disponíveis no sistema.\n\n"
-
             "A identificação por QR Code ou RFID pode complementar "
             "esse processo quando esses recursos estiverem "
             "disponíveis na operação."
@@ -246,7 +237,6 @@ BASE_CONHECIMENTO = {
         "resposta": (
             "O sistema pode gerar relatórios para acompanhar "
             "as movimentações de entrada, saída e estoque.\n\n"
-
             "Os relatórios podem contar com filtros para facilitar "
             "a consulta das informações. A exportação em PDF e "
             "Excel depende dos recursos de exportação disponíveis "
@@ -271,7 +261,6 @@ BASE_CONHECIMENTO = {
         "resposta": (
             "O controle de acesso permite organizar as permissões "
             "dos usuários de acordo com suas responsabilidades.\n\n"
-
             "Perfis como administrador, gestor e operador podem "
             "ter níveis de acesso diferentes, conforme as regras "
             "de permissão configuradas no sistema."
@@ -295,7 +284,6 @@ BASE_CONHECIMENTO = {
         "resposta": (
             "O FlowTech contempla o monitoramento das condições "
             "de armazenamento por meio de sensores IoT.\n\n"
-
             "Esse monitoramento pode envolver temperatura e "
             "umidade, com registros das leituras e alertas quando "
             "forem identificadas variações fora dos padrões "
@@ -322,7 +310,6 @@ BASE_CONHECIMENTO = {
             "identificação de falhas, incluindo registros de "
             "ocorrências e informações para auxiliar na análise "
             "dos problemas.\n\n"
-
             "Em caso de falha, a equipe responsável deve verificar "
             "os registros e realizar os procedimentos de recuperação "
             "disponíveis, buscando preservar a integridade dos dados "
@@ -344,7 +331,7 @@ BASE_CONHECIMENTO = {
             "tudo bem",
             "ola assistente"
         ],
-
+        
         "resposta": (
             "Olá! Seja bem-vindo ao suporte virtual do FlowTech! "
             "Estou aqui para ajudar você a utilizar o sistema. "
@@ -364,7 +351,6 @@ BASE_CONHECIMENTO = {
 
         "resposta": (
             "Posso ajudar você com as principais funcionalidades do FlowTech:\n\n"
-
             "• Cadastro de produtos;\n"
             "• Controle de estoque;\n"
             "• Cadastro de clientes e fornecedores;\n"
@@ -374,7 +360,6 @@ BASE_CONHECIMENTO = {
             "• Configurações e acesso ao sistema;\n"
             "• Validade e rastreabilidade dos produtos;\n"
             "• Relatórios e controle de acesso.\n\n"
-
             "Digite sua dúvida para receber orientações."
         )
     },
@@ -397,7 +382,6 @@ BASE_CONHECIMENTO = {
             "Nessa funcionalidade você pode consultar os produtos "
             "cadastrados e utilizar os formulários disponíveis para "
             "incluir ou atualizar informações.\n\n"
-
             "Confira os dados antes de salvar, principalmente nome, "
             "categoria, lote, validade e quantidade."
         )
@@ -421,7 +405,6 @@ BASE_CONHECIMENTO = {
 
             "Para consultar o estoque, acesse a opção Estoque "
             "no menu do FlowTech.\n\n"
-
             "Fique atento ao estoque mínimo, à validade dos produtos "
             "e às informações dos lotes para manter o controle atualizado."
         )
@@ -441,7 +424,6 @@ BASE_CONHECIMENTO = {
         "resposta": (
             "A entrada de produtos serve para registrar o recebimento "
             "de mercadorias e atualizar o controle do estoque.\n\n"
-
             "Acesse a opção de Nova Entrada e confira os dados do pedido, "
             "os produtos, as quantidades e as informações solicitadas "
             "pelo formulário antes de concluir o registro."
@@ -465,7 +447,6 @@ BASE_CONHECIMENTO = {
 
             "Acesse a opção Nova Saída, informe os dados solicitados "
             "e confira as quantidades antes de finalizar.\n\n"
-
             "É importante verificar a disponibilidade dos produtos "
             "para evitar inconsistências no estoque."
         )
@@ -487,7 +468,6 @@ BASE_CONHECIMENTO = {
 
             "Acesse a área de Clientes para consultar os registros "
             "ou utilizar o formulário de cadastro.\n\n"
-
             "Confira os dados preenchidos antes de salvar."
         )
     },
@@ -504,7 +484,6 @@ BASE_CONHECIMENTO = {
         "resposta": (
             "A área de Fornecedores permite manter os dados das "
             "empresas responsáveis pelo fornecimento de produtos.\n\n"
-
             "Acesse Fornecedores no sistema para consultar ou cadastrar "
             "um novo registro."
         )
@@ -523,7 +502,6 @@ BASE_CONHECIMENTO = {
         "resposta": (
             "O módulo de Funcionários organiza os registros dos "
             "colaboradores que utilizam ou fazem parte da operação.\n\n"
-
             "Acesse a área de Funcionários para consultar ou realizar "
             "um novo cadastro."
         )
@@ -541,7 +519,6 @@ BASE_CONHECIMENTO = {
         "resposta": (
             "O FlowTech possui funcionalidades para registrar "
             "e acompanhar pedidos de entrada e saída.\n\n"
-
             "Você pode acessar a área de Pedidos para consultar "
             "as informações disponíveis e acompanhar as movimentações."
         )
@@ -559,7 +536,6 @@ BASE_CONHECIMENTO = {
         "resposta": (
             "O módulo de Sensores permite acompanhar as informações "
             "registradas pelos dispositivos de monitoramento.\n\n"
-
             "Acesse a área de Sensores para consultar os registros "
             "e verificar as leituras disponíveis."
         )
@@ -578,7 +554,6 @@ BASE_CONHECIMENTO = {
         "resposta": (
             "Os gráficos ajudam a visualizar informações e acompanhar "
             "indicadores do sistema.\n\n"
-
             "Acesse a área correspondente no FlowTech para consultar "
             "as informações disponíveis."
         )
@@ -598,7 +573,6 @@ BASE_CONHECIMENTO = {
         "resposta": (
             "Na área de Configurações você pode consultar as "
             "preferências disponíveis no sistema.\n\n"
-
             "Dependendo das opções habilitadas, é possível ajustar "
             "preferências como idioma e aparência."
         )
@@ -616,7 +590,6 @@ BASE_CONHECIMENTO = {
         "resposta": (
             "Se você estiver com dificuldades para acessar o FlowTech, "
             "verifique se o e-mail e a senha foram digitados corretamente.\n\n"
-
             "Confira também se está utilizando a tela de login correta. "
             "Se o problema continuar, procure o suporte técnico."
         )
@@ -634,7 +607,6 @@ BASE_CONHECIMENTO = {
         "resposta": (
             "Se você esqueceu sua senha, utilize a opção "
             "de recuperação de senha disponível na tela de login.\n\n"
-
             "Siga as orientações apresentadas pelo sistema. "
             "Nunca compartilhe sua senha com outras pessoas."
         )
@@ -660,7 +632,6 @@ BASE_CONHECIMENTO = {
 
             "Se o erro continuar, anote a mensagem apresentada "
             "e procure a equipe responsável pelo suporte técnico.\n\n"
-
             "Você também pode acessar a Central de Ajuda do FlowTech."
         )
     },
@@ -695,14 +666,12 @@ BASE_CONHECIMENTO = {
             "do FlowTech. Tenha um ótimo dia!"
         )
     }
-
 }
 
 
 # ==========================================
 # IDENTIFICAÇÃO DO ASSUNTO
 # ==========================================
-
 def identificar_assunto(mensagem):
     """
     Identifica o assunto da mensagem com base
@@ -749,12 +718,10 @@ def gerar_resposta(mensagem):
 
     return (
         "Não consegui identificar exatamente sua dúvida.\n\n"
-
         "Posso ajudar com produtos, estoque, clientes, fornecedores, "
         "funcionários, pedidos, entradas, saídas, sensores, "
         "configurações, acesso ao sistema, validade, lotes, "
         "rastreabilidade e relatórios.\n\n"
-
         "Tente explicar sua dúvida de outra maneira ou utilize "
         "a Central de Ajuda para entrar em contato com o suporte."
     )

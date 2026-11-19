@@ -73,19 +73,109 @@
                     </div>
                 </div>
 
+
                 <!-- Localização e RFID -->
                 <div class="row mb-3">
+
+                    <!-- Localização -->
                     <div class="col-md-6">
                         <label for="localizacao">Localização:</label>
-                        <input type="text" id="localizacao" name="localizacao" class="form-control"
-                            value="{{ produto.localizacao if produto else '' }}" required>
+
+                        <div class="input-group">
+                            <select id="localizacao" name="localizacao" class="form-select" required>
+                                <option value="">Selecione um local</option>
+
+                                {% for local in locais %}
+                                {% set nome_local = local.rua_cor ~ ' - Prateleira ' ~ local.prateleira_numero %}
+
+                                <option value="{{ nome_local }}" {% if produto and produto.localizacao==nome_local
+                                    %}selected{% endif %}>
+                                    {{ nome_local }}
+                                </option>
+                                {% endfor %}
+                            </select>
+
+                            <button type="button" class="btn btn-outline-success" onclick="mostrarNovoLocal()"
+                                title="Cadastrar novo local">
+                                <i class="bi bi-plus-lg"></i> Novo local
+                            </button>
+                        </div>
+
+                        <!-- Cadastro de novo local -->
+                        <div id="novoLocalContainer" class="mt-3 p-3 border rounded"
+                            style="display: none; background-color: #f0f7f4;">
+
+                            <h6 style="color: #007E83; font-weight: bold;">
+                                <i class="bi bi-geo-alt"></i> Novo local de armazenamento
+                            </h6>
+
+                            <div class="mb-2">
+                                <label for="nova_rua_cor">Rua / Cor:</label>
+                                <input type="text" id="nova_rua_cor" class="form-control" maxlength="50"
+                                    placeholder="Ex.: Rua Azul">
+                            </div>
+
+                            <div class="mb-2">
+                                <label for="nova_prateleira">Número da prateleira:</label>
+                                <input type="number" id="nova_prateleira" class="form-control" min="1"
+                                    placeholder="Ex.: 2">
+                            </div>
+
+                            <div class="d-flex gap-2 mt-3">
+                                <button type="button" class="btn btn-success btn-sm" onclick="cadastrarNovoLocal()">
+                                    <i class="bi bi-check-lg"></i> Salvar local
+                                </button>
+
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="mostrarNovoLocal()">
+                                    Cancelar
+                                </button>
+                            </div>
+
+                            <div id="mensagemLocal" class="mt-2"></div>
+                        </div>
                     </div>
+
+                    <!-- RFID -->
                     <div class="col-md-6">
                         <label for="RFID">RFID:</label>
                         <input type="text" id="RFID" name="RFID" class="form-control"
                             value="{{ produto.RFID if produto else '' }}" required>
                     </div>
+
                 </div>
+
+                <!-- Campos para cadastrar um novo local -->
+                <div id="novoLocalContainer" class="mt-3 p-3 border rounded"
+                    style="display: none; background-color: #f0f7f4;">
+
+                    <h6 style="color: #007E83; font-weight: bold;">
+                        <i class="bi bi-geo-alt"></i> Novo local de armazenamento
+                    </h6>
+
+                    <div class="mb-2">
+                        <label for="nova_rua_cor">Rua / Cor:</label>
+                        <input type="text" id="nova_rua_cor" class="form-control" maxlength="50"
+                            placeholder="Ex.: Rua Azul">
+                    </div>
+
+                    <div class="mb-2">
+                        <label for="nova_prateleira">Número da prateleira:</label>
+                        <input type="number" id="nova_prateleira" class="form-control" min="1" placeholder="Ex.: 2">
+                    </div>
+
+                    <div class="d-flex gap-2 mt-3">
+                        <button type="button" class="btn btn-success btn-sm" onclick="cadastrarNovoLocal()">
+                            <i class="bi bi-check-lg"></i> Salvar local
+                        </button>
+
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="mostrarNovoLocal()">
+                            Cancelar
+                        </button>
+                    </div>
+
+                    <div id="mensagemLocal" class="mt-2"></div>
+                </div>
+
 
                 <!-- Descrição e Fornecedor -->
                 <div class="row mb-3">
@@ -129,4 +219,115 @@
         </div>
     </div>
 </div>
+
+<script>
+
+    function mostrarNovoLocal() {
+        const container = document.getElementById('novoLocalContainer');
+
+        if (!container) {
+            console.error('Container do novo local não encontrado.');
+            return;
+        }
+
+        const estaAberto = container.style.display === 'block';
+
+        container.style.display = estaAberto ? 'none' : 'block';
+
+        if (estaAberto) {
+            document.getElementById('nova_rua_cor').value = '';
+            document.getElementById('nova_prateleira').value = '';
+            document.getElementById('mensagemLocal').innerHTML = '';
+        }
+    }
+
+    async function cadastrarNovoLocal() {
+        const ruaCor = document.getElementById('nova_rua_cor').value.trim();
+        const prateleira = document.getElementById('nova_prateleira').value;
+        const mensagem = document.getElementById('mensagemLocal');
+        const botao = document.querySelector('#novoLocalContainer .btn-success');
+
+        mensagem.innerHTML = '';
+
+        if (!ruaCor || !prateleira) {
+            mensagem.innerHTML =
+                '<span class="text-danger">Preencha todos os campos.</span>';
+            return;
+        }
+
+        botao.disabled = true;
+        botao.innerHTML = 'Salvando...';
+
+        try {
+            const resposta = await fetch(
+                "{{ url_for('criar_local_armazenamento') }}",
+                {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        rua_cor: ruaCor,
+                        prateleira_numero: prateleira
+                    })
+                }
+            );
+
+            const textoResposta = await resposta.text();
+
+            let resultado;
+
+            try {
+                resultado = JSON.parse(textoResposta);
+            } catch (erro) {
+                console.error('Resposta do servidor:', textoResposta);
+                throw new Error('O servidor não retornou uma resposta JSON.');
+            }
+
+            console.log('Status HTTP:', resposta.status);
+            console.log('Resposta:', resultado);
+
+            if (!resposta.ok || !resultado.sucesso) {
+                mensagem.innerHTML =
+                    `<span class="text-danger">${resultado.mensagem || 'Erro ao cadastrar local.'}</span>`;
+                return;
+            }
+
+            // Adiciona o novo local à lista
+            const select = document.getElementById('localizacao');
+
+            const novaOpcao = new Option(
+                resultado.localizacao,
+                resultado.localizacao,
+                true,
+                true
+            );
+
+            select.add(novaOpcao);
+            select.value = resultado.localizacao;
+
+            mensagem.innerHTML =
+                '<span class="text-success">Local cadastrado e selecionado!</span>';
+
+            document.getElementById('nova_rua_cor').value = '';
+            document.getElementById('nova_prateleira').value = '';
+
+            setTimeout(() => {
+                document.getElementById('novoLocalContainer').style.display = 'none';
+                mensagem.innerHTML = '';
+            }, 1500);
+
+        } catch (erro) {
+            console.error('Erro na requisição:', erro);
+
+            mensagem.innerHTML =
+                `<span class="text-danger">${erro.message}</span>`;
+
+        } finally {
+            botao.disabled = false;
+            botao.innerHTML = '<i class="bi bi-check-lg"></i> Salvar local';
+        }
+    }
+
+</script>
 {% endblock %}
