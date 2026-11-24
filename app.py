@@ -1214,6 +1214,10 @@ def editar_saida(pedido_id):
         """, (pedido_id,))
 
         estoques = cursor.fetchall() or []
+        
+        print("MODO DE EDIÇÃO:", True)
+        print("PEDIDO:", pedido["pedido_saida_id"])
+        print("VARIÁVEL MODO:", modo_edicao if "modo_edicao" in locals() else "não definida")
 
         # 6. Abrir a tela em modo de edição
         return render_template(
@@ -2075,6 +2079,455 @@ def salvar_movimentacao_saida():
 
         if conexao:
             conexao.close()
+            
+
+@app.route("/atualizar_saida/<int:pedido_id>", methods=["POST"])
+def atualizar_saida(pedido_id):
+    conexao = None
+    cursor = None
+
+    try:
+        # 1. Funcionário autenticado
+        funcionario_id = session.get("funcionario_id")
+
+        if not funcionario_id:
+            flash("Faça login para atualizar uma saída.", "warning")
+            return redirect(url_for("login"))
+
+        # 2. Dados do cabeçalho
+        data_hora = request.form.get("data", "").strip()
+        cliente_id = to_int(request.form.get("cliente_id"))
+        status_pedido = request.form.get(
+            "status_pedido", ""
+        ).strip().lower()
+        descricao = request.form.get("descricao", "").strip()
+        rfid = request.form.get("rfid", "").strip()
+
+        if not data_hora:
+            raise ValueError("Informe a data da saída.")
+
+        if len(data_hora) == 10:
+            data_hora += " 00:00:00"
+        else:
+            data_hora = data_hora.replace("T", " ")
+
+        if not cliente_id or cliente_id <= 0:
+            raise ValueError("Selecione um cliente válido.")
+
+        if status_pedido not in ("pendente", "finalizado"):
+            raise ValueError("Status da saída inválido.")
+
+        if not rfid:
+            raise ValueError("Informe o código RFID.")
+
+        # 3. Prepara os novos itens
+        itens = preparar_itens_saida(
+            request.form.get("itens_json")
+        )
+
+        # 4. Conexão com o banco
+        conexao = Database.connect()
+        cursor = conexao.cursor()
+
+        # 5. Busca e bloqueia o pedido existente
+        cursor.execute("""
+            SELECT pedido_saida_id, status_pedido
+            FROM pedido_saida
+            WHERE pedido_saida_id = %s
+            FOR UPDATE
+        """, (pedido_id,))
+
+        pedido_antigo = cursor.fetchone()
+
+        if not pedido_antigo:
+            raise ValueError("Pedido de saída não encontrado.")
+
+        status_antigo = pedido_antigo[1].strip().lower()
+
+        # 6. Confere se o cliente existe
+        cursor.execute("""
+            SELECT cliente_id
+            FROM cliente
+            WHERE cliente_id = %s
+        """, (cliente_id,))
+
+        if not cursor.fetchone():
+            raise ValueError("O cliente selecionado não foi encontrado.")
+
+        # 7. Busca os itens antigos
+        cursor.execute("""
+            SELECT estoque_id, produto_id, quantidade
+            FROM itempedido_saida
+            WHERE pedido_saida_id = %s
+            FOR UPDATE
+        """, (pedido_id,))
+
+        itens_antigos = cursor.fetchall()
+
+        # 8. Guarda a quantidade total anterior de cada produto
+        produtos_monitorados = (
+            {item[1] for item in itens_antigos}
+            | {item["produto_id"] for item in itens}
+        )
+
+        quantidades_anteriores = {}
+
+        for produto_id in produtos_monitorados:
+            cursor.execute("""
+                SELECT COALESCE(SUM(quantidade), 0)
+                FROM estoque
+                WHERE produto_id = %s
+            """, (produto_id,))
+
+            quantidades_anteriores[produto_id] = cursor.fetchone()[0]
+
+        # 9. Se o pedido antigo estava finalizado,
+        # devolve os produtos ao estoque.
+        if status_antigo == "finalizado":
+
+            # Agrupa as quantidades antigas por estoque
+            quantidades_devolver = {}
+
+            for estoque_id, produto_id, quantidade in itens_antigos:
+                quantidades_devolver[estoque_id] = (
+                    quantidades_devolver.get(estoque_id, 0)
+                    + quantidade
+                )
+
+            for estoque_id in sorted(quantidades_devolver):
+
+                cursor.execute("""
+                    SELECT estoque_id
+                    FROM estoque
+                    WHERE estoque_id = %s
+                    FOR UPDATE
+                """, (estoque_id,))
+
+                if not cursor.fetchone():
+                    raise ValueError(
+                        f"O estoque {estoque_id} dos itens antigos "
+                        "não foi encontrado."
+                    )
+
+                cursor.execute("""
+                    UPDATE estoque
+                    SET quantidade = quantidade + %s
+                    WHERE estoque_id = %s
+                """, (
+                    quantidades_devolver[estoque_id],
+                    estoque_id
+                ))
+
+        # 10. Valida os novos estoques
+        estoques_validos = {}
+        locais_utilizados = set()
+        quantidades_novas = {}
+
+        # Soma a quantidade necessária por estoque.
+        # Isso também evita validar itens repetidos separadamente.
+        for item in itens:
+            estoque_id = item["estoque_id"]
+
+            quantidades_novas[estoque_id] = (
+                quantidades_novas.get(estoque_id, 0)
+                + item["quantidade"]
+            )
+
+        for estoque_id in sorted(quantidades_novas):
+
+            cursor.execute("""
+                SELECT
+                    estoque_id,
+                    produto_id,
+                    quantidade,
+                    local_id
+                FROM estoque
+                WHERE estoque_id = %s
+                FOR UPDATE
+            """, (estoque_id,))
+
+            estoque = cursor.fetchone()
+
+            if not estoque:
+                raise ValueError(
+                    f"O estoque {estoque_id} não foi encontrado."
+                )
+
+            estoques_validos[estoque_id] = {
+                "produto_id": estoque[1],
+                "quantidade": estoque[2],
+                "local_id": estoque[3]
+            }
+
+        # Confere se cada produto corresponde ao estoque selecionado
+        for item in itens:
+
+            estoque = estoques_validos[item["estoque_id"]]
+
+            if item["produto_id"] != estoque["produto_id"]:
+                raise ValueError(
+                    "Um dos produtos não corresponde ao estoque selecionado."
+                )
+
+            if estoque["local_id"] is not None:
+                locais_utilizados.add(estoque["local_id"])
+
+        # Verifica a disponibilidade depois da devolução dos itens antigos
+        if status_pedido == "finalizado":
+
+            for estoque_id, quantidade_necessaria in quantidades_novas.items():
+
+                quantidade_disponivel = (
+                    estoques_validos[estoque_id]["quantidade"]
+                )
+
+                if quantidade_disponivel < quantidade_necessaria:
+                    raise ValueError(
+                        f"Estoque insuficiente para o estoque "
+                        f"ID {estoque_id}. Disponível: "
+                        f"{quantidade_disponivel} unidades."
+                    )
+
+        # 11. Define os campos gerais do pedido
+        estoque_id_pedido = (
+            itens[0]["estoque_id"]
+            if len({item["estoque_id"] for item in itens}) == 1
+            else None
+        )
+
+        local_id_pedido = (
+            next(iter(locais_utilizados))
+            if len(locais_utilizados) == 1
+            else None
+        )
+
+        # 12. Atualiza o cabeçalho do pedido existente
+        cursor.execute("""
+            UPDATE pedido_saida
+            SET
+                data_hora = %s,
+                status_pedido = %s,
+                descricao = %s,
+                rfid = %s,
+                cliente_id = %s,
+                local_id = %s,
+                estoque_id = %s,
+                funcionario_id = %s
+            WHERE pedido_saida_id = %s
+        """, (
+            data_hora,
+            status_pedido,
+            descricao,
+            rfid,
+            cliente_id,
+            local_id_pedido,
+            estoque_id_pedido,
+            funcionario_id,
+            pedido_id
+        ))
+
+        # 13. Exclui os itens antigos
+        cursor.execute("""
+            DELETE FROM itempedido_saida
+            WHERE pedido_saida_id = %s
+        """, (pedido_id,))
+
+        # 14. Cadastra os novos itens
+        for item in itens:
+
+            cursor.execute("""
+                INSERT INTO itempedido_saida
+                (
+                    quantidade,
+                    preco_venda,
+                    produto_id,
+                    pedido_saida_id,
+                    estoque_id
+                )
+                VALUES (%s, %s, %s, %s, %s)
+            """, (
+                item["quantidade"],
+                item["preco_venda"],
+                item["produto_id"],
+                pedido_id,
+                item["estoque_id"]
+            ))
+
+        # 15. Dá baixa no estoque se o novo pedido estiver finalizado
+        if status_pedido == "finalizado":
+
+            for estoque_id, quantidade in quantidades_novas.items():
+
+                nova_quantidade = (
+                    estoques_validos[estoque_id]["quantidade"]
+                    - quantidade
+                )
+
+                cursor.execute("""
+                    UPDATE estoque
+                    SET quantidade = %s
+                    WHERE estoque_id = %s
+                """, (
+                    nova_quantidade,
+                    estoque_id
+                ))
+
+        # 16. Confirma todas as operações
+        conexao.commit()
+
+        # 17. Notificações e alertas após a confirmação
+        if status_pedido == "finalizado":
+
+            for produto_id in produtos_monitorados:
+                try:
+                    produto = Produto.find_by_id(produto_id)
+                    nome_produto = produto.nome if produto else "Produto"
+
+                    quantidade_saida = sum(
+                        item["quantidade"]
+                        for item in itens
+                        if item["produto_id"] == produto_id
+                    )
+
+                    quantidade_total_atual = (
+                        Estoque.obter_quantidade_total(produto_id)
+                    )
+
+                    if quantidade_saida > 0:
+                        notificar_todos(
+                            tipo="saida",
+                            titulo="Saída de produto atualizada",
+                            mensagem=(
+                                f"Foram retiradas {quantidade_saida} "
+                                f"unidades do produto {nome_produto} "
+                                "do estoque."
+                            ),
+                            link=url_for("nova_saida")
+                        )
+
+                    verificar_alertas_estoque(
+                        produto_id,
+                        quantidades_anteriores[produto_id],
+                        quantidade_total_atual
+                    )
+
+                except Exception as erro_notificacao:
+                    print(
+                        "Erro ao gerar notificação ou alerta: "
+                        f"{erro_notificacao}"
+                    )
+
+        if status_pedido == "finalizado":
+            flash(
+                "Pedido de saída atualizado e estoque ajustado com sucesso!",
+                "success"
+            )
+        else:
+            flash(
+                "Pedido de saída atualizado como pendente!",
+                "success"
+            )
+
+        return redirect(url_for("nova_saida"))
+
+    except Exception as e:
+        if conexao:
+            conexao.rollback()
+
+        flash(
+            f"Erro ao atualizar movimentação de saída: {e}",
+            "danger"
+        )
+
+        return redirect(url_for("nova_saida"))
+
+    finally:
+        if cursor:
+            cursor.close()
+
+        if conexao:
+            conexao.close()            
+
+@app.route("/excluir_saida/<int:pedido_id>", methods=["POST"])
+def excluir_saida(pedido_id):
+    conexao = None
+    cursor = None
+
+    try:
+        if not session.get("funcionario_id"):
+            flash("Faça login para excluir um pedido.", "warning")
+            return redirect(url_for("login"))
+
+        conexao = Database.connect()
+        cursor = conexao.cursor(dictionary=True)
+
+        # Busca o pedido
+        cursor.execute("""
+            SELECT pedido_saida_id, status_pedido
+            FROM pedido_saida
+            WHERE pedido_saida_id = %s
+            FOR UPDATE
+        """, (pedido_id,))
+
+        pedido = cursor.fetchone()
+
+        if not pedido:
+            flash("Pedido de saída não encontrado.", "danger")
+            return redirect(url_for("nova_saida"))
+
+        # Busca os itens do pedido
+        cursor.execute("""
+            SELECT estoque_id, quantidade
+            FROM itempedido_saida
+            WHERE pedido_saida_id = %s
+        """, (pedido_id,))
+
+        itens = cursor.fetchall()
+
+        # Se o pedido foi finalizado, devolve os produtos ao estoque
+        if pedido["status_pedido"].lower() == "finalizado":
+
+            for item in itens:
+                cursor.execute("""
+                    UPDATE estoque
+                    SET quantidade = quantidade + %s
+                    WHERE estoque_id = %s
+                """, (
+                    item["quantidade"],
+                    item["estoque_id"]
+                ))
+
+        # Exclui primeiro os itens
+        cursor.execute("""
+            DELETE FROM itempedido_saida
+            WHERE pedido_saida_id = %s
+        """, (pedido_id,))
+
+        # Depois exclui o pedido
+        cursor.execute("""
+            DELETE FROM pedido_saida
+            WHERE pedido_saida_id = %s
+        """, (pedido_id,))
+
+        conexao.commit()
+
+        flash("Pedido de saída excluído com sucesso!", "success")
+
+    except Exception as erro:
+        if conexao:
+            conexao.rollback()
+
+        print("Erro ao excluir saída:", erro)
+        flash("Erro ao excluir o pedido de saída.", "danger")
+
+    finally:
+        if cursor:
+            cursor.close()
+
+        if conexao:
+            conexao.close()
+
+    return redirect(url_for("nova_saida"))
             
 
 def verificar_alertas_estoque(produto_id, quantidade_anterior, quantidade_atual):
@@ -3079,7 +3532,360 @@ def escutar_esp32_cabo():
                 pass
 
             break
+        
 
+# ------ IOT ------
+
+ULTIMA_TAG_LIDA = None
+PROJETO = "flowtech"
+
+ESTADO_IOT = {
+    "geladeira": {
+        "online": False,
+        "temperatura": "--",
+        "umidade": "--",
+        "status": "Aguardando Wi-Fi..."
+    },
+    "empilhadeira": {
+        "online": False,
+        "ultima_tag": "--",
+        "produto": "Nenhum item lido",
+        "localizacao": "--"
+    }
+}
+
+# =====================================================
+# MONITORAMENTO DAS REQUISICOES IOT
+# =====================================================
+
+@app.before_request
+def monitorar_iot():
+    if request.path.startswith("/api/iot") and request.method == "POST":
+        print("\n========================================", flush=True)
+        print("[IOT] REQUISICAO RECEBIDA PELO FLASK", flush=True)
+        print("Rota:", request.path, flush=True)
+        print("Metodo:", request.method, flush=True)
+        print("Dados:", request.get_json(silent=True), flush=True)
+        print("========================================", flush=True)
+
+# =====================================================
+# 0. ROTAS DE ESTADO E HISTORICO PARA O DASHBOARD
+# =====================================================
+
+@app.route("/api/iot", methods=["GET"])
+def obter_estado_iot():
+    return jsonify(ESTADO_IOT), 200
+
+@app.route("/api/iot/empilhadeira/online", methods=["POST"])
+def empilhadeira_online():
+    ESTADO_IOT["empilhadeira"]["online"] = True
+
+    print("[WIFI] Empilhadeira conectada na tomada!", flush=True)
+
+    return jsonify({"status": "Empilhadeira online"}), 200
+
+@app.route("/api/iot/historico", methods=["GET"])
+def obter_historico_geladeira():
+    db = None
+    cursor = None
+
+    try:
+        db = obter_conexao()
+        cursor = db.cursor(dictionary=True)
+
+        cursor.execute("""
+            SELECT temperatura, umidade
+            FROM leituras
+            WHERE sensor = 'DHT11' AND temperatura IS NOT NULL
+            ORDER BY id DESC
+            LIMIT 15
+        """)
+
+        registros = cursor.fetchall()
+        registros.reverse()
+
+        historico = []
+
+        for idx, r in enumerate(registros, start=1):
+            historico.append({
+                "hora": f"Leitura {idx}",
+                "temperatura": float(r["temperatura"]),
+                "umidade": float(r["umidade"])
+                if r.get("umidade") is not None else 0
+            })
+
+        return jsonify(historico), 200
+
+    except Exception as e:
+        print("[ERRO HISTORICO]:", e, flush=True)
+        return jsonify([]), 200
+
+    finally:
+        if cursor:
+            cursor.close()
+
+        if db:
+            db.close()
+
+# =====================================================
+# 1. EMPILHADEIRA - RECEBE RFID E DEVOLVE PRODUTO
+# =====================================================
+
+@app.route("/api/iot/rfid", methods=["POST"])
+def receber_rfid_wifi():
+    global ULTIMA_TAG_LIDA
+
+    dados = request.get_json(silent=True) or {}
+
+    projeto = str(
+        dados.get("projeto", PROJETO)
+    ).strip().lower()
+
+    if projeto != PROJETO:
+        print("[IOT] Projeto RFID ignorado:", projeto, flush=True)
+        return jsonify({"erro": "Projeto invalido"}), 400
+
+    tag_lida = str(dados.get("uid", "")).strip()
+
+    tag_limpa = (
+        tag_lida.upper()
+        .replace("0X", "")
+        .replace(":", "")
+        .replace("-", "")
+        .replace(" ", "")
+    )
+
+    if not tag_limpa:
+        print("[ERRO RFID] UID vazio.", flush=True)
+        return jsonify({"erro": "UID vazio"}), 400
+
+    ULTIMA_TAG_LIDA = tag_limpa
+
+    ESTADO_IOT["empilhadeira"]["online"] = True
+    ESTADO_IOT["empilhadeira"]["ultima_tag"] = tag_limpa
+
+    print("\n========================================", flush=True)
+    print("[WIFI] RFID RECEBIDO", flush=True)
+    print("Projeto:", projeto, flush=True)
+    print("UID:", tag_limpa, flush=True)
+    print("========================================", flush=True)
+
+    db = None
+    cursor = None
+
+    try:
+        db = obter_conexao()
+        cursor = db.cursor(dictionary=True)
+
+        # Busca aceitando 8 caracteres (73F1DAA6)
+        # ou 10 caracteres (73F1DAA6FE)
+
+        query = """
+            SELECT nome, localizacao
+            FROM produto
+            WHERE
+                REPLACE(
+                    REPLACE(
+                        REPLACE(
+                            REPLACE(
+                                UPPER(TRIM(RFID)),
+                                '0X', ''
+                            ),
+                            ':', ''
+                        ),
+                        '-', ''
+                    ),
+                    ' ', ''
+                ) LIKE CONCAT(%s, '%%')
+            LIMIT 1
+        """
+
+        cursor.execute(query, (tag_limpa,))
+        produto = cursor.fetchone()
+
+        query_rfid = """
+            INSERT INTO leituras
+            (device_id, sensor, rfid_uid)
+            VALUES (%s, %s, %s)
+        """
+
+        cursor.execute(
+            query_rfid,
+            ("flowtech-empilhadeira", "RFID", tag_limpa)
+        )
+
+        db.commit()
+
+        print("[MYSQL] UID RFID gravado com sucesso!", flush=True)
+
+        if produto:
+            nome = str(
+                produto["nome"] or "Produto sem nome"
+            ).replace(";", ",").replace("\n", " ")
+
+            localizacao = str(
+                produto["localizacao"] or "Nao informada"
+            ).replace(";", ",").replace("\n", " ")
+
+            ESTADO_IOT["empilhadeira"]["produto"] = nome
+            ESTADO_IOT["empilhadeira"]["localizacao"] = localizacao
+
+            print("[BANCO] Produto:", nome, flush=True)
+            print("[BANCO] Localizacao:", localizacao, flush=True)
+            print("[RFID] Produto encontrado com sucesso!", flush=True)
+
+            return jsonify({
+                "encontrado": True,
+                "projeto": projeto,
+                "uid": tag_limpa,
+                "nome": nome,
+                "localizacao": localizacao
+            }), 200
+
+        ESTADO_IOT["empilhadeira"]["produto"] = "Tag nao cadastrada"
+        ESTADO_IOT["empilhadeira"]["localizacao"] = "Desconhecida"
+
+        print("[BANCO] RFID nao cadastrado:", tag_limpa, flush=True)
+
+        return jsonify({
+            "encontrado": False,
+            "projeto": projeto,
+            "uid": tag_limpa,
+            "mensagem": "Produto nao cadastrado"
+        }), 404
+
+    except mysql.connector.Error as erro_sql:
+        if db:
+            db.rollback()
+
+        print("[ERRO SQL RFID WIFI]:", erro_sql, flush=True)
+
+        return jsonify({
+            "erro": "Erro no banco de dados",
+            "detalhes": str(erro_sql)
+        }), 500
+
+    except Exception as erro:
+        if db:
+            db.rollback()
+
+        print("[ERRO RFID WIFI]:", erro, flush=True)
+
+        return jsonify({
+            "erro": "Erro ao processar RFID",
+            "detalhes": str(erro)
+        }), 500
+
+    finally:
+        if cursor:
+            cursor.close()
+
+        if db:
+            db.close()
+
+# =====================================================
+# 2. GELADEIRA - RECEBE TEMPERATURA E UMIDADE
+# =====================================================
+
+@app.route("/api/iot/geladeira", methods=["POST"])
+def receber_geladeira_wifi():
+    dados = request.get_json(silent=True) or {}
+
+    projeto = str(
+        dados.get("projeto", "")
+    ).strip().lower()
+
+    if projeto != PROJETO:
+        print("[IOT] Projeto ignorado:", projeto, flush=True)
+        return jsonify({"erro": "Projeto invalido"}), 400
+
+    db = None
+    cursor = None
+
+    try:
+        device_id = dados.get("device_id", "flowtech-geladeira")
+        temperatura = float(dados["temperatura"])
+        umidade = float(dados["umidade"])
+        status_geladeira = dados.get("status", "NORMAL")
+
+        if not -40 <= temperatura <= 80:
+            raise ValueError("Temperatura fora do intervalo esperado.")
+
+        if not 0 <= umidade <= 100:
+            raise ValueError("Umidade fora do intervalo esperado.")
+
+        ESTADO_IOT["geladeira"]["online"] = True
+        ESTADO_IOT["geladeira"]["temperatura"] = temperatura
+        ESTADO_IOT["geladeira"]["umidade"] = umidade
+        ESTADO_IOT["geladeira"]["status"] = status_geladeira
+
+        print("\n================================", flush=True)
+        print("[WIFI] LEITURA DA GELADEIRA", flush=True)
+        print("================================", flush=True)
+
+        print("Projeto:", projeto, flush=True)
+        print("Dispositivo:", device_id, flush=True)
+        print("Temperatura:", temperatura, "C", flush=True)
+        print("Umidade:", umidade, "%", flush=True)
+        print("Status:", status_geladeira, flush=True)
+
+        db = obter_conexao()
+        cursor = db.cursor()
+
+        query = """
+            INSERT INTO leituras
+            (device_id, sensor, temperatura, umidade)
+            VALUES (%s, %s, %s, %s)
+        """
+
+        cursor.execute(
+            query,
+            (device_id, "DHT11", temperatura, umidade)
+        )
+
+        db.commit()
+
+        print(
+            "[MYSQL] Leitura da geladeira gravada com sucesso!",
+            flush=True
+        )
+
+        return jsonify({
+            "sucesso": True,
+            "projeto": projeto,
+            "temperatura": temperatura,
+            "umidade": umidade,
+            "status": status_geladeira
+        }), 200
+
+    except mysql.connector.Error as erro_sql:
+        if db:
+            db.rollback()
+
+        print("[ERRO SQL GELADEIRA WIFI]:", erro_sql, flush=True)
+
+        return jsonify({
+            "erro": "Erro no banco de dados",
+            "detalhes": str(erro_sql)
+        }), 500
+
+    except Exception as erro:
+        if db:
+            db.rollback()
+
+        print("[ERRO GELADEIRA WIFI]:", erro, flush=True)
+
+        return jsonify({
+            "erro": "Erro ao processar dados da geladeira",
+            "detalhes": str(erro)
+        }), 500
+
+    finally:
+        if cursor:
+            cursor.close()
+
+        if db:
+            db.close()
 
 if __name__ == "__main__":
 

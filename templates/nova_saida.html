@@ -69,8 +69,11 @@
         {{ 'Editar pedido de saída' if modo_edicao|default(false) else 'Nova saída de pedido' }}
     </h1>
 
-    <form action="{{ url_for('editar_saida') if modo_edicao|default(false) else url_for('salvar_movimentacao_saida') }}"
-        method="POST" id="form-saida">
+    <form action="{% if modo_edicao %}
+            {{ url_for('atualizar_saida', pedido_id=pedido_edicao.pedido_saida_id) }}
+        {% else %}
+            {{ url_for('salvar_movimentacao_saida') }}
+        {% endif %}" method="POST" id="form-saida">
 
         {% if modo_edicao %}
         <input type="hidden" name="pedido_id" value="{{ pedido_edicao.pedido_saida_id }}">
@@ -437,7 +440,7 @@
     {{
         {
             "modo_edicao": modo_edicao|default(false),
-            "status": pedido_edicao.status_pedido|default(''),
+            "status": pedido_edicao.status_pedido|default('') if pedido_edicao else '',
             "itens": itens_edicao|default([])
         }|tojson
     }}
@@ -958,6 +961,10 @@
         // INICIALIZAR TABELA
         atualizarTabela();
 
+    });
+
+    document.getElementById("form-saida").addEventListener("submit", function () {
+        console.log("FORMULÁRIO ENVIADO PARA:", this.action);
     });
 </script>
 
