@@ -214,15 +214,21 @@ CREATE TABLE IF NOT EXISTS `itempedido_entrada` (
   `quantidade` INT NOT NULL,
   `produto_id` INT NOT NULL,
   `pedido_entrada_id` INT NOT NULL,
+  `lote` VARCHAR(50) NULL,
+  `local_id` INT NULL,
   PRIMARY KEY (`itempedido_entrada_id`),
   INDEX `fk_produto` (`produto_id` ASC) VISIBLE,
   INDEX `fk_pedido` (`pedido_entrada_id` ASC) VISIBLE,
+  INDEX `fk_itementrada_local` (`local_id` ASC) VISIBLE,
   CONSTRAINT `fk_pedido`
     FOREIGN KEY (`pedido_entrada_id`)
     REFERENCES `pedido_entrada` (`pedido_entrada_id`),
   CONSTRAINT `fk_produto`
     FOREIGN KEY (`produto_id`)
-    REFERENCES `produto` (`produto_id`))
+    REFERENCES `produto` (`produto_id`),
+  CONSTRAINT `fk_itementrada_local`
+    FOREIGN KEY (`local_id`)
+    REFERENCES `local_armazenamento` (`local_id`))
 ENGINE = InnoDB
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;

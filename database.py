@@ -1,3 +1,4 @@
+
 """
 database.py
 
@@ -54,25 +55,18 @@ def criar_tabela():
 
         conn = pool.get_connection()
 
-        cursor = conn.cursor()
+        cursor = conn.cursor(buffered=True)
 
         cursor.execute(
             """
             CREATE TABLE IF NOT EXISTS leituras (
                 id INT AUTO_INCREMENT PRIMARY KEY,
-
                 device_id VARCHAR(50) NOT NULL,
-
                 sensor VARCHAR(30) NOT NULL,
-
                 temperatura FLOAT NULL,
-
                 umidade FLOAT NULL,
-
                 distancia FLOAT NULL,
-
                 rfid_uid VARCHAR(50) NULL,
-
                 timestamp DATETIME NOT NULL
                     DEFAULT CURRENT_TIMESTAMP
             )
@@ -85,24 +79,22 @@ def criar_tabela():
             "Tabela 'leituras' verificada/criada com sucesso."
         )
 
-
     except Exception as erro:
 
-        print(
-            "Erro ao criar tabela:"
-        )
-
+        print("Erro ao criar tabela:")
         print(erro)
 
-        raise
+        if conn is not None:
+            conn.rollback()
 
+        raise
 
     finally:
 
         if cursor is not None:
             cursor.close()
 
-        if conn is not None:
+        if conn is not None and conn.is_connected():
             conn.close()
 
 
@@ -126,7 +118,7 @@ def salvar_leitura(
 
         conn = pool.get_connection()
 
-        cursor = conn.cursor()
+        cursor = conn.cursor(buffered=True)
 
         sql = """
             INSERT INTO leituras
@@ -158,38 +150,32 @@ def salvar_leitura(
             rfid_uid
         )
 
-        cursor.execute(
-            sql,
-            valores
-        )
+        cursor.execute(sql, valores)
 
         conn.commit()
 
         print(
-            f"Leitura salva: "
-            f"{device_id} | {sensor}"
+            f"Leitura salva: {device_id} | {sensor}"
         )
 
         return True
 
-
     except Exception as erro:
 
-        print(
-            "Erro ao salvar leitura:"
-        )
-
+        print("Erro ao salvar leitura:")
         print(erro)
 
-        return False
+        if conn is not None:
+            conn.rollback()
 
+        return False
 
     finally:
 
         if cursor is not None:
             cursor.close()
 
-        if conn is not None:
+        if conn is not None and conn.is_connected():
             conn.close()
 
 
@@ -209,7 +195,7 @@ def leituras(
     try:
 
         # ---------------------------------------------
-        # Protecao simples para o LIMIT
+        # PROTECAO SIMPLES PARA O LIMIT
         # ---------------------------------------------
 
         limite = int(limite)
@@ -220,13 +206,12 @@ def leituras(
         if limite > 1000:
             limite = 1000
 
-
         conn = pool.get_connection()
 
         cursor = conn.cursor(
-            dictionary=True
+            dictionary=True,
+            buffered=True
         )
-
 
         # ---------------------------------------------
         # MONTA A CONSULTA
@@ -242,14 +227,11 @@ def leituras(
                 distancia,
                 rfid_uid,
                 timestamp
-
             FROM leituras
         """
 
         filtros = []
-
         valores = []
-
 
         # ---------------------------------------------
         # FILTRO DEVICE
@@ -261,10 +243,7 @@ def leituras(
                 "device_id = %s"
             )
 
-            valores.append(
-                device_id
-            )
-
+            valores.append(device_id)
 
         # ---------------------------------------------
         # FILTRO SENSOR
@@ -276,10 +255,7 @@ def leituras(
                 "sensor = %s"
             )
 
-            valores.append(
-                sensor
-            )
-
+            valores.append(sensor)
 
         # ---------------------------------------------
         # WHERE
@@ -289,10 +265,7 @@ def leituras(
 
             sql += " WHERE "
 
-            sql += " AND ".join(
-                filtros
-            )
-
+            sql += " AND ".join(filtros)
 
         # ---------------------------------------------
         # ORDENACAO E LIMITE
@@ -303,10 +276,7 @@ def leituras(
             LIMIT %s
         """
 
-        valores.append(
-            limite
-        )
-
+        valores.append(limite)
 
         cursor.execute(
             sql,
@@ -317,38 +287,25 @@ def leituras(
 
         return resultado
 
-
     except Exception as erro:
 
-        print(
-            "Erro ao listar leituras:"
-        )
-
+        print("Erro ao listar leituras:")
         print(erro)
 
         return []
-
 
     finally:
 
         if cursor is not None:
             cursor.close()
 
-        if conn is not None:
+        if conn is not None and conn.is_connected():
             conn.close()
 
 
 # =====================================================
 # TESTE DIRETO DO ARQUIVO
 # =====================================================
-#
-# Esta parte só roda quando executamos:
-#
-# python database.py
-#
-# Quando o FastAPI importar este arquivo,
-# ela NÃO será executada.
-#
 
 if __name__ == "__main__":
 
@@ -360,17 +317,15 @@ if __name__ == "__main__":
     print()
     print("Testando conexao com MySQL...")
 
-
-    # =================================================
+    # ================================================
     # CRIAR / VERIFICAR TABELA
-    # =================================================
+    # ================================================
 
     criar_tabela()
 
-
-    # =================================================
+    # ================================================
     # TESTE DHT11
-    # =================================================
+    # ================================================
 
     print()
     print("Inserindo teste DHT11...")
@@ -382,10 +337,9 @@ if __name__ == "__main__":
         umidade=60
     )
 
-
-    # =================================================
+    # ================================================
     # TESTE HC-SR04
-    # =================================================
+    # ================================================
 
     print()
     print("Inserindo teste HC-SR04...")
@@ -396,10 +350,9 @@ if __name__ == "__main__":
         distancia=38.50
     )
 
-
-    # =================================================
+    # ================================================
     # TESTE MFRC522
-    # =================================================
+    # ================================================
 
     print()
     print("Inserindo teste MFRC522...")
@@ -410,27 +363,24 @@ if __name__ == "__main__":
         rfid_uid="TESTE-01-02-03"
     )
 
-
-    # =================================================
+    # ================================================
     # CONSULTAR
-    # =================================================
+    # ================================================
 
     print()
     print("================================")
     print("LEITURAS GRAVADAS")
     print("================================")
 
-    leituras = leituras(
+    resultado_leituras = leituras(
         device_id="esp32-teste",
         limite=10
     )
 
-
-    for leitura in leituras:
+    for leitura in resultado_leituras:
 
         print()
         print(leitura)
-
 
     print()
     print("================================")

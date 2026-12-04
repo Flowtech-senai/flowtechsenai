@@ -4,8 +4,6 @@ from decimal import Decimal, InvalidOperation
 # importação para conexão com banco
 from core.database import Database
 
-from mqtt_manager import mqtt_manager
-
 # importações das classes
 from models.itempedido_entrada import ItemPedidoEntrada
 from models.itempedido_saida import ItemPedidoSaida
@@ -17,7 +15,6 @@ from models.pedido import Pedido
 from models.estoque import Estoque
 from models.pedido_entrada import PedidoEntrada
 from models.pedido_saida import PedidoSaida
-from models.sensor import Sensor
 from models.configuracao import Configuracao
 from models.notificacao import Notificacao
 from models.local_armazenamento import LocalArmazenamento
@@ -43,12 +40,11 @@ import os
 import threading
 import serial
 import time
+from datetime import date, datetime, timedelta
 
 app = Flask(__name__)
 app.secret_key = "chave_secreta"
 CORS(app)
-
-mqtt_manager.start()
 
 def to_int(value, default=0):
     try:
@@ -57,7 +53,6 @@ def to_int(value, default=0):
         return default    
     
 # --- FUNÇÃO AUXILIAR DE BANCO DADOS PARA LEITURAS ---
-
 def leituras(limite=20):
     try:
         conn = obter_conexao()
@@ -103,6 +98,8 @@ def leituras(limite=20):
         return []
 
 # FUNÇÕES AUXILIARES PARA NOTIFICAÇÃO
+
+
 def preparar_itens_entrada(itens_json):
     try:
         itens = json.loads(itens_json)
@@ -119,93 +116,35 @@ def preparar_itens_entrada(itens_json):
             produto_id = int(item["produto_id"])
             quantidade = int(item["quantidade"])
             preco_custo = Decimal(str(item["preco_custo"]))
-            rua = str(item["rua"]).strip()
-            prateleira = int(item["prateleira"])
+            local_id = int(item["local_id"])
             lote = str(item["lote"]).strip()
-        except (KeyError, TypeError, ValueError, InvalidOperation):
-            raise ValueError("Verifique os dados dos produtos adicionados.")
-
-        if produto_id <= 0 or quantidade <= 0:
-            raise ValueError("Produto e quantidade precisam ser válidos.")
-
-        if not preco_custo.is_finite() or preco_custo < 0:
-            raise ValueError("O preço de custo é inválido.")
-
-        if not rua or not lote or prateleira <= 0:
-            raise ValueError("Informe a rua, a prateleira e o lote.")
-
-        local = LocalArmazenamento.buscar_por_localizacao(
-            rua,
-            prateleira
-        )
-
-        if not local:
-            raise ValueError(
-                f"Não foi encontrado o local: rua {rua}, "
-                f"prateleira {prateleira}."
-            )
-
-        itens_preparados.append({
-            "produto_id": produto_id,
-            "quantidade": quantidade,
-            "preco_custo": preco_custo,
-            "lote": lote,
-            "local_id": local["local_id"]
-        })
-
-    return itens_preparados
-
-
-def preparar_itens_saida(itens_json):
-    try:
-        itens = json.loads(itens_json)
-    except (TypeError, json.JSONDecodeError):
-        raise ValueError("Os itens enviados são inválidos.")
-
-    if not isinstance(itens, list) or not itens:
-        raise ValueError("Adicione pelo menos um produto.")
-
-    itens_preparados = []
-    estoques_utilizados = set()
-
-    for item in itens:
-        try:
-            produto_id = int(item["produto_id"])
-            estoque_id = int(item["estoque_id"])
-            quantidade = int(item["quantidade"])
-            preco_venda = Decimal(str(item["preco_venda"]))
 
         except (KeyError, TypeError, ValueError, InvalidOperation):
             raise ValueError(
                 "Verifique os dados dos produtos adicionados."
             )
 
-        if produto_id <= 0 or estoque_id <= 0 or quantidade <= 0:
+        if produto_id <= 0 or quantidade <= 0 or local_id <= 0:
             raise ValueError(
-                "Produto, estoque e quantidade precisam ser válidos."
+                "Produto, quantidade ou localização inválidos."
             )
 
-        if not preco_venda.is_finite() or preco_venda < 0:
-            raise ValueError("O preço de venda é inválido.")
+        if not preco_custo.is_finite() or preco_custo < 0:
+            raise ValueError("O preço de custo é inválido.")
 
-        # Impede que o mesmo estoque seja enviado em vários itens.
-        # Isso evita inconsistências na validação das quantidades.
-        if estoque_id in estoques_utilizados:
-            raise ValueError(
-                "O mesmo estoque foi adicionado mais de uma vez. "
-                "Agrupe as quantidades em um único item."
-            )
-
-        estoques_utilizados.add(estoque_id)
+        if not lote:
+            raise ValueError("Informe o lote do produto.")
 
         itens_preparados.append({
             "produto_id": produto_id,
-            "estoque_id": estoque_id,
             "quantidade": quantidade,
-            "preco_venda": preco_venda
+            "preco_custo": preco_custo,
+            "lote": lote,
+            "local_id": local_id
         })
 
     return itens_preparados
+
 
 
 def obter_local_id(rua_cor, prateleira_numero):
@@ -697,7 +636,11 @@ def direcionar_movimentacao():
 
 # --- entrada  ---
 @app.route("/pedidos/nova-entrada")
+
+
+@app.route("/pedidos/nova-entrada")
 def nova_entrada():
+
     todos_fornecedores = Fornecedor.find_all() or []
     todos_produtos = Produto.find_all() or []
     todos_funcionarios = Funcionario.find_all() or []
@@ -705,7 +648,6 @@ def nova_entrada():
     conexao = None
     cursor = None
 
-    # Inicializa as listas
     historico_entrada = []
     todos_locais = []
 
@@ -713,6 +655,9 @@ def nova_entrada():
         conexao = Database.connect()
         cursor = conexao.cursor(dictionary=True)
 
+        # ==========================================
+        # HISTÓRICO DE ENTRADAS
+        # ==========================================
         cursor.execute("""
             SELECT
                 pe.pedido_entrada_id,
@@ -720,23 +665,16 @@ def nova_entrada():
                 pe.status_pedido,
                 pe.descricao,
                 f.nome AS fornecedor,
+                func.nome AS funcionario,
 
-                GROUP_CONCAT(
-                    DISTINCT i.produto_id
-                    ORDER BY i.produto_id
-                    SEPARATOR ', '
-                ) AS produtos_ids,
+                COUNT(DISTINCT i.itempedido_entrada_id) AS total_itens,
 
                 COALESCE(
-                    SUM(ips.quantidade * ips.preco_venda),
+                    SUM(i.quantidade * i.preco_custo),
                     0
-                ) AS valor_total
+                ) AS valor_total,
 
-                GROUP_CONCAT(
-                    DISTINCT i.lote
-                    ORDER BY i.lote
-                    SEPARATOR ', '
-                ) AS lotes
+                NULL AS lotes
 
             FROM pedido_entrada pe
 
@@ -746,18 +684,25 @@ def nova_entrada():
             LEFT JOIN fornecedor f
                 ON f.fornecedor_id = pe.fornecedor_id
 
+            LEFT JOIN funcionario func
+                ON func.funcionario_id = pe.funcionario_id
+
             GROUP BY
                 pe.pedido_entrada_id,
                 pe.data_hora,
                 pe.status_pedido,
                 pe.descricao,
-                f.nome
+                f.nome,
+                func.nome
 
             ORDER BY pe.pedido_entrada_id DESC
         """)
 
         historico_entrada = cursor.fetchall()
 
+        # ==========================================
+        # LOCAIS DE ARMAZENAMENTO
+        # ==========================================
         cursor.execute("""
             SELECT
                 local_id,
@@ -769,11 +714,12 @@ def nova_entrada():
 
         todos_locais = cursor.fetchall()
 
-        print("HISTÓRICO DE ENTRADAS:", historico_entrada)
-        print("TOTAL DE PEDIDOS:", len(historico_entrada))
-
     except Exception as erro:
-        print(f"Erro ao carregar dados da entrada: {erro}")
+        print(
+            f"Erro ao carregar dados da entrada: {erro}",
+            flush=True
+        )
+
         flash(
             f"Erro ao carregar histórico ou locais: {erro}",
             "danger"
@@ -795,57 +741,96 @@ def nova_entrada():
         locais=todos_locais
     )
 
-
 @app.route("/salvar_movimentacao_entrada", methods=["POST"])
 def salvar_movimentacao_entrada():
+
     conexao = None
     cursor = None
 
     try:
-        # Verifica o funcionário autenticado
         funcionario_id = session.get("funcionario_id")
-
         if not funcionario_id:
-            flash("Faça login para registrar uma movimentação.", "warning")
+            flash("Faça login para registrar uma entrada.", "warning")
             return redirect(url_for("login"))
 
-        # Dados do pedido
         fornecedor_id = to_int(request.form.get("fornecedor_id"))
-        data_hora = request.form.get("data")
-        descricao = request.form.get("descricao", "").strip()
+        data_hora = request.form.get("data", "").strip()
         status_pedido = request.form.get("status_pedido", "").strip()
+        descricao = request.form.get("descricao", "").strip()
         rfid = request.form.get("rfid", "").strip()
 
-        if not fornecedor_id:
-            raise ValueError("Selecione um fornecedor.")
+        if fornecedor_id <= 0:
+            raise ValueError("Selecione um fornecedor válido.")
 
-        if not rfid:
-            raise ValueError("Informe o RFID da movimentação.")
+        if not data_hora:
+            raise ValueError("Informe a data da entrada.")
 
-        if status_pedido.lower() not in ("pendente", "entregue"):
-            raise ValueError("Status da movimentação inválido.")
-
-        if data_hora:
+        if len(data_hora) == 10:
+            data_hora += " 00:00:00"
+        else:
             data_hora = data_hora.replace("T", " ")
 
-        # Lê e valida os produtos do formulário
-        itens = preparar_itens_entrada(
-            request.form.get("itens_json")
-        )
+        status_permitidos = ("Pendente", "Concluído")
+        if status_pedido not in status_permitidos:
+            raise ValueError("Status da entrada inválido.")
 
-        # O pedido pode ter vários locais.
-        # Se todos os itens estiverem no mesmo local, registra esse local
-        # no cabeçalho. Caso contrário, deixa local_id nulo.
-        locais = {item["local_id"] for item in itens}
-        local_id_pedido = next(iter(locais)) if len(locais) == 1 else None
+        if not rfid:
+            raise ValueError("Informe o código RFID do pedido.")
+
+        itens = preparar_itens_entrada(request.form.get("itens_json"))
 
         conexao = Database.connect()
         cursor = conexao.cursor()
 
-        quantidades_anteriores = {}
-        
-        # 1. Cadastra o pedido de entrada
-        sql_pedido = """
+        cursor.execute("""
+            SELECT fornecedor_id
+            FROM fornecedor
+            WHERE fornecedor_id = %s
+            LIMIT 1
+        """, (fornecedor_id,))
+
+        if not cursor.fetchone():
+            raise ValueError("O fornecedor selecionado não foi encontrado.")
+
+        cursor.execute("""
+            SELECT funcionario_id
+            FROM funcionario
+            WHERE funcionario_id = %s
+            LIMIT 1
+        """, (funcionario_id,))
+
+        if not cursor.fetchone():
+            raise ValueError("O funcionário autenticado não foi encontrado.")
+
+        for item in itens:
+            cursor.execute("""
+                SELECT produto_id
+                FROM produto
+                WHERE produto_id = %s
+                LIMIT 1
+            """, (item["produto_id"],))
+
+            if not cursor.fetchone():
+                raise ValueError(
+                    f"O produto de ID {item['produto_id']} não foi encontrado."
+                )
+
+            cursor.execute("""
+                SELECT local_id
+                FROM local_armazenamento
+                WHERE local_id = %s
+                LIMIT 1
+            """, (item["local_id"],))
+
+            if not cursor.fetchone():
+                raise ValueError(
+                    f"A localização de ID {item['local_id']} não existe."
+                )
+
+        locais = {item["local_id"] for item in itens}
+        local_id_pedido = next(iter(locais)) if len(locais) == 1 else None
+
+        cursor.execute("""
             INSERT INTO pedido_entrada
             (
                 data_hora,
@@ -857,9 +842,7 @@ def salvar_movimentacao_entrada():
                 rfid
             )
             VALUES (%s, %s, %s, %s, %s, %s, %s)
-        """
-
-        cursor.execute(sql_pedido, (
+        """, (
             data_hora,
             descricao,
             status_pedido,
@@ -871,10 +854,8 @@ def salvar_movimentacao_entrada():
 
         pedido_entrada_id = cursor.lastrowid
 
-        # 2. Cadastra os itens e, quando entregues, atualiza o estoque
         for item in itens:
-
-            sql_item = """
+            cursor.execute("""
                 INSERT INTO itempedido_entrada
                 (
                     preco_custo,
@@ -885,9 +866,7 @@ def salvar_movimentacao_entrada():
                     local_id
                 )
                 VALUES (%s, %s, %s, %s, %s, %s)
-            """
-
-            cursor.execute(sql_item, (
+            """, (
                 item["preco_custo"],
                 item["quantidade"],
                 item["produto_id"],
@@ -896,132 +875,67 @@ def salvar_movimentacao_entrada():
                 item["local_id"]
             ))
 
-            # Pedido pendente não movimenta o estoque
-            if status_pedido.lower() == "pendente":
+            if status_pedido != "Concluído":
                 continue
 
-            produto_id = item["produto_id"]
-
-            # Guarda a quantidade total anterior de cada produto
-            # apenas uma vez, mesmo que apareça em vários itens.
-            if produto_id not in quantidades_anteriores:
-
-                cursor.execute("""
-                    SELECT quantidade
-                    FROM estoque
-                    WHERE produto_id = %s
-                    FOR UPDATE
-                """, (produto_id,))
-
-                registros = cursor.fetchall()
-
-                quantidades_anteriores[produto_id] = sum(
-                    registro[0] for registro in registros
-                )
-
-            # Verifica se já existe estoque para o mesmo produto,
-            # local e lote.
-            sql_buscar_estoque = """
+            cursor.execute("""
                 SELECT estoque_id, quantidade
                 FROM estoque
                 WHERE produto_id = %s
                   AND local_id = %s
                   AND lote = %s
-                LIMIT 1
+                ORDER BY estoque_id
                 FOR UPDATE
-            """
-
-            cursor.execute(sql_buscar_estoque, (
+            """, (
                 item["produto_id"],
                 item["local_id"],
                 item["lote"]
             ))
 
-            estoque_existente = cursor.fetchone()
+            estoque = cursor.fetchone()
 
-            if estoque_existente:
-                estoque_id = estoque_existente[0]
-                quantidade_atual = estoque_existente[1]
-
-                nova_quantidade = (
-                    quantidade_atual + item["quantidade"]
-                )
-
-                sql_atualizar = """
+            if estoque:
+                cursor.execute("""
                     UPDATE estoque
-                    SET quantidade = %s
+                    SET quantidade = quantidade + %s
                     WHERE estoque_id = %s
-                """
-
-                cursor.execute(sql_atualizar, (
-                    nova_quantidade,
-                    estoque_id
+                """, (
+                    item["quantidade"],
+                    estoque[0]
                 ))
-
             else:
-                sql_inserir_estoque = """
+                cursor.execute("""
                     INSERT INTO estoque
                     (produto_id, local_id, lote, quantidade)
                     VALUES (%s, %s, %s, %s)
-                """
-
-                cursor.execute(sql_inserir_estoque, (
+                """, (
                     item["produto_id"],
                     item["local_id"],
                     item["lote"],
                     item["quantidade"]
                 ))
 
-       
-        # Confirma todas as operações juntas
         conexao.commit()
 
-        if status_pedido.lower() == "entregue":
-
-            # Notificações de entrada
-            for item in itens:
-                produto = Produto.find_by_id(item["produto_id"])
-                nome_produto = produto.nome if produto else "Produto"
-
-                notificar_todos(
-                    tipo="entrada",
-                    titulo="Entrada de produto registrada",
-                    mensagem=(
-                        f"Foram adicionadas {item['quantidade']} unidades "
-                        f"do produto {nome_produto} ao estoque."
-                    ),
-                    link=url_for("nova_entrada")
-                )
-
-            # Verificação dos alertas de estoque
-            for produto_id, quantidade_anterior in quantidades_anteriores.items():
-
-                quantidade_atual = Estoque.obter_quantidade_total(produto_id)
-
-                verificar_alertas_estoque(
-                    produto_id,
-                    quantidade_anterior,
-                    quantidade_atual
-                )
-
-            flash(
-                "Entrada registrada e estoque atualizado com sucesso!",
-                "success"
-            )
-
-        else:
-            flash(
-                "Pedido de entrada registrado como pendente!",
-                "success"
-            )
-
+        flash(
+            f"Pedido de entrada #{pedido_entrada_id} registrado com sucesso!",
+            "success"
+        )
         return redirect(url_for("nova_entrada"))
 
-    except Exception as e:
+    except ValueError as erro:
         if conexao:
             conexao.rollback()
 
-        flash(f"Erro ao salvar movimentação: {e}", "danger")
+        flash(str(erro), "danger")
+        return redirect(url_for("nova_entrada"))
+
+    except Exception as erro:
+        if conexao:
+            conexao.rollback()
+
+        print(f"Erro ao salvar entrada: {erro}", flush=True)
+        flash(f"Erro ao salvar a entrada: {erro}", "danger")
         return redirect(url_for("nova_entrada"))
 
     finally:
@@ -1268,7 +1182,7 @@ def salvar_edicao_entrada(pedido_id):
         if not rfid:
             raise ValueError("Informe o RFID do pedido.")
 
-        if status_novo.lower() not in ("pendente", "entregue"):
+        if status_novo.lower() not in ("pendente", "concluído"):
             raise ValueError("Status inválido.")
 
         itens_novos = preparar_itens_entrada(
@@ -1288,6 +1202,7 @@ def salvar_edicao_entrada(pedido_id):
 
         locais = {item["local_id"] for item in itens_novos}
         local_id_pedido = next(iter(locais)) if len(locais) == 1 else None
+    
 
         conexao = Database.connect()
         cursor = conexao.cursor()
@@ -1316,8 +1231,8 @@ def salvar_edicao_entrada(pedido_id):
 
         itens_antigos = cursor.fetchall()
 
-        # 3. Reverte a movimentação antiga, se estava entregue
-        if status_anterior == "entregue":
+        # 3. Reverte a movimentação antiga, se estava concluída
+        if status_anterior == "concluído":
 
             for produto_id, quantidade, lote, local_id in itens_antigos:
 
@@ -1415,7 +1330,7 @@ def salvar_edicao_entrada(pedido_id):
                 item["local_id"]
             ))
 
-            if status_novo.lower() != "entregue":
+            if status_novo.lower() != "concluído":
                 continue
 
             # Busca o estoque correspondente
@@ -1457,7 +1372,6 @@ def salvar_edicao_entrada(pedido_id):
                     item["quantidade"]
                 ))
 
-        # 7. Confirma tudo junto
         conexao.commit()
 
         flash(
@@ -1521,7 +1435,7 @@ def excluir_entrada(pedido_id):
 
         # 3. Se o pedido foi entregue, precisa retirar
         # suas quantidades do estoque antes de excluí-lo.
-        if status == "entregue":
+        if status == "concluído":
 
             for item in itens:
                 produto_id = item[0]
@@ -1554,7 +1468,7 @@ def excluir_entrada(pedido_id):
 
                 if quantidade_disponivel < quantidade_pedido:
                     raise ValueError(
-                        f"Não é possível excluir o pedido: o produto "
+                        "Não é possível excluir o pedido: o produto "
                         f"{produto_id}, lote {lote}, não possui quantidade "
                         f"suficiente no estoque para desfazer esta entrada."
                     )
@@ -1612,9 +1526,6 @@ def excluir_entrada(pedido_id):
         if conexao:
             conexao.close()
 
-    return redirect(url_for("nova_entrada"))
-
-
 @app.route('/api/produto-por-lote', methods=['GET'])
 def produto_por_lote():
     lote = request.args.get('lote', '').strip()
@@ -1645,7 +1556,7 @@ def produto_por_lote():
             return jsonify({
                 'encontrado': False,
                 'mensagem': 'Nenhum produto encontrado com esse lote.'
-            }), 404
+            }, 404)
 
         if len(produtos) > 1:
             return jsonify({
@@ -1852,7 +1763,6 @@ def salvar_movimentacao_saida():
 
             cursor.execute("""
                 SELECT
-                    estoque_id,
                     produto_id,
                     quantidade,
                     local_id
@@ -1897,7 +1807,7 @@ def salvar_movimentacao_saida():
             if local_id is not None:
                 locais_utilizados.add(local_id)
 
-        # 7. Guarda o estoque total anterior de cada produto
+        # 7. Guarda a quantidade total anterior de cada produto
         quantidades_anteriores = {}
 
         if status_pedido == "finalizado":
@@ -2237,7 +2147,6 @@ def atualizar_saida(pedido_id):
 
             cursor.execute("""
                 SELECT
-                    estoque_id,
                     produto_id,
                     quantidade,
                     local_id
@@ -2254,11 +2163,10 @@ def atualizar_saida(pedido_id):
                 )
 
             estoques_validos[estoque_id] = {
-                "produto_id": estoque[1],
-                "quantidade": estoque[2],
-                "local_id": estoque[3]
+                "produto_id": estoque[0],
+                "quantidade": estoque[1],
+                "local_id": estoque[2]
             }
-
         # Confere se cada produto corresponde ao estoque selecionado
         for item in itens:
 
@@ -2389,21 +2297,20 @@ def atualizar_saida(pedido_id):
                         if item["produto_id"] == produto_id
                     )
 
+                    notificar_todos(
+                        tipo="saida",
+                        titulo="Saída de produto atualizada",
+                        mensagem=(
+                            f"Foram retiradas {quantidade_saida} "
+                            f"unidades do produto {nome_produto} "
+                            "do estoque."
+                        ),
+                        link=url_for("nova_saida")
+                    )
+
                     quantidade_total_atual = (
                         Estoque.obter_quantidade_total(produto_id)
                     )
-
-                    if quantidade_saida > 0:
-                        notificar_todos(
-                            tipo="saida",
-                            titulo="Saída de produto atualizada",
-                            mensagem=(
-                                f"Foram retiradas {quantidade_saida} "
-                                f"unidades do produto {nome_produto} "
-                                "do estoque."
-                            ),
-                            link=url_for("nova_saida")
-                        )
 
                     verificar_alertas_estoque(
                         produto_id,
@@ -2659,9 +2566,13 @@ def listar_produtos():
 @app.route('/cadastro_produto', methods=['GET'])
 def cadastro_produto():
     conexao = None
+
     cursor = None
 
     try:
+
+
+
         conexao = Database.connect()
         cursor = conexao.cursor(dictionary=True)
 
@@ -2864,18 +2775,6 @@ def criar_local_armazenamento():
         if conexao:
             conexao.close()
 
-
-# --- ROTAS DE SENSORES ---
-@app.route('/sensores', methods=['GET'])
-def listar_sensores():
-    try:
-        lista_sensores = Sensor.find_all(order_by="timestamp DESC")
-        nomes_sensores = [s.sensor_nome for s in lista_sensores]
-        
-        return render_template('sensor.html', sensores=nomes_sensores)
-        
-    except Exception as e:
-        return f"Erro ao carregar a tela de sensores: {str(e)}", 500    
 
 # --- ROTAS DE ACESSIBILIDADE ---
 @app.route('/acessibilidade/alto-contraste')
@@ -3364,176 +3263,6 @@ def chatbot_perguntar():
             "erro": "Não foi possível gerar uma resposta."
         }), 500
 
-# --- rota de relatorio ---
-@app.route('/relatorios-suporte')
-def relatorios_suporte():
-# Verifica se o funcionário está logado
-    if 'funcionario_id' not in session:
-        flash('Faça login para acessar esta página.', 'warning')
-        return redirect(url_for('login'))
-    return render_template('relatorios_suporte.html')
-
-
-# --- IOT ---
-
-def escutar_esp32_cabo():
-
-    PORTA_COM = 'COM3'
-    BAUD_RATE = 115200
-
-    ultima_tag_rfid = None
-
-    time.sleep(3)
-
-    try:
-        esp32 = serial.Serial(
-            PORTA_COM,
-            BAUD_RATE,
-            timeout=1
-        )
-
-        print(f"[SUCESSO USB] ESP32 conectada em {PORTA_COM}")
-
-    except Exception as e:
-        print(f"[ERRO USB]: {e}")
-        return
-    
-    while True:
-
-        try:
-
-            if esp32.in_waiting > 0:
-
-                linha = esp32.readline().decode(
-                    'utf-8',
-                    errors='ignore'
-                ).strip()
-
-                if not linha:
-                    continue
-
-                print("[ESP32]", linha)
-
-                # =================================
-                # RECEBER TEMPERATURA
-                # =================================
-
-                if linha.startswith("DHT:"):
-
-                    try:
-                        dados = linha.replace("DHT:", "").split(";")
-
-                        temperatura = float(dados[0])
-                        umidade = float(dados[1])
-                        led_verde = int(dados[2])
-                        led_vermelho = int(dados[3])
-
-                        conexao = obter_conexao()
-                        cursor = conexao.cursor()
-
-                        sql = """
-                            INSERT INTO leituras
-                            (device_id, sensor, temperatura, umidade,
-                            rfid_uid, timestamp)
-                            VALUES (%s, %s, %s, %s, %s, NOW())
-                        """
-
-                        cursor.execute(sql, (
-                            'FLOWTECH_ESP32',
-                            'DHT11',
-                            temperatura,
-                            umidade,
-                            ultima_tag_rfid
-                        ))
-
-                        conexao.commit()
-
-                        print(f"[BANCO] Temperatura: {temperatura} °C")
-                        print(f"[BANCO] Umidade: {umidade}%")
-                        print(f"[LED] Verde: {led_verde} | Vermelho: {led_vermelho}")
-
-                    except Exception as erro:
-                        print("[ERRO AO SALVAR DHT11]:", erro)
-
-                    finally:
-                        if cursor:
-                            cursor.close()
-                        if conexao:
-                            conexao.close()
-
-                # =================================
-                # RECEBER RFID
-                # =================================
-
-                elif linha.startswith("RFID:"):
-
-                    tag_lida = linha.replace("RFID:", "").strip()
-
-                    ultima_tag_rfid = tag_lida
-
-                    print("[USB] RFID recebido:", tag_lida)
-
-                    conexao = obter_conexao()
-                    cursor = conexao.cursor(dictionary=True)
-
-                    try:
-
-                        query = """
-                            SELECT id, device_id, sensor, temperatura, umidade, rfid_uid,
-                                DATE_FORMAT(timestamp, '%H:%i:%s') as horario
-                            FROM leituras
-                            WHERE sensor = 'DHT11'
-                            ORDER BY timestamp DESC
-                            LIMIT %s
-                        """
-
-                        cursor.execute(query, (tag_lida,))
-                        produto = cursor.fetchone()
-
-                        if produto:
-
-                            print(
-                                f"[BANCO] {produto['nome']} | "
-                                f"{produto['localizacao']}"
-                            )
-
-                            resposta = (
-                                f"{produto['nome']};"
-                                f"{produto['localizacao']}\n"
-                            )
-
-                        else:
-
-                            print("[BANCO] Produto não encontrado.")
-
-                            resposta = "404\n"
-
-                    except mysql.connector.Error as erro:
-
-                        print("[ERRO SQL RFID]:", erro)
-                        resposta = "500\n"
-
-                    finally:
-
-                        cursor.close()
-                        conexao.close()
-
-                    esp32.write(resposta.encode('utf-8'))
-
-            time.sleep(0.05)
-
-        except Exception as e:
-
-            print("[ERRO DE CONEXÃO USB]:", e)
-
-            try:
-                esp32.close()
-            except:
-                pass
-
-            break
-        
-
 # ------ IOT ------
 
 ULTIMA_TAG_LIDA = None
@@ -3554,9 +3283,7 @@ ESTADO_IOT = {
     }
 }
 
-# =====================================================
 # MONITORAMENTO DAS REQUISICOES IOT
-# =====================================================
 
 @app.before_request
 def monitorar_iot():
@@ -3564,8 +3291,7 @@ def monitorar_iot():
         print("\n========================================", flush=True)
         print("[IOT] REQUISICAO RECEBIDA PELO FLASK", flush=True)
         print("Rota:", request.path, flush=True)
-        print("Metodo:", request.method, flush=True)
-        print("Dados:", request.get_json(silent=True), flush=True)
+        print("Dados:", request.get_json(force=True, silent=True), flush=True)
         print("========================================", flush=True)
 
 # =====================================================
@@ -3579,9 +3305,7 @@ def obter_estado_iot():
 @app.route("/api/iot/empilhadeira/online", methods=["POST"])
 def empilhadeira_online():
     ESTADO_IOT["empilhadeira"]["online"] = True
-
     print("[WIFI] Empilhadeira conectada na tomada!", flush=True)
-
     return jsonify({"status": "Empilhadeira online"}), 200
 
 @app.route("/api/iot/historico", methods=["GET"])
@@ -3605,13 +3329,11 @@ def obter_historico_geladeira():
         registros.reverse()
 
         historico = []
-
         for idx, r in enumerate(registros, start=1):
             historico.append({
                 "hora": f"Leitura {idx}",
                 "temperatura": float(r["temperatura"]),
-                "umidade": float(r["umidade"])
-                if r.get("umidade") is not None else 0
+                "umidade": float(r["umidade"]) if r.get("umidade") is not None else 0
             })
 
         return jsonify(historico), 200
@@ -3623,30 +3345,81 @@ def obter_historico_geladeira():
     finally:
         if cursor:
             cursor.close()
-
         if db:
             db.close()
 
 # =====================================================
-# 1. EMPILHADEIRA - RECEBE RFID E DEVOLVE PRODUTO
+# 1. GELADEIRA - RECEBE TEMPERATURA E UMIDADE VIA WI-FI
+# =====================================================
+
+@app.route("/api/iot/geladeira", methods=["POST"])
+def receber_dados_geladeira():
+    dados = request.get_json(force=True, silent=True) or {}
+
+    projeto = str(dados.get("projeto", PROJETO)).strip().lower()
+    if projeto != PROJETO:
+        print("[IOT] Projeto geladeira ignorado:", projeto, flush=True)
+        return jsonify({"erro": "Projeto invalido"}), 400
+
+    temperatura = dados.get("temperatura")
+    umidade = dados.get("umidade")
+    status = dados.get("status", "NORMAL")
+    device_id = dados.get("device_id", "flowtech-geladeira")
+    sensor = dados.get("sensor", "DHT11")
+
+    if temperatura is None or umidade is None:
+        print("[ERRO GELADEIRA] Temperatura ou umidade ausente no JSON:", dados, flush=True)
+        return jsonify({"erro": "Dados incompletos"}), 400
+
+    # Atualiza estado em tempo real para o Dashboard (/api/iot)
+    ESTADO_IOT["geladeira"]["online"] = True
+    ESTADO_IOT["geladeira"]["temperatura"] = float(temperatura)
+    ESTADO_IOT["geladeira"]["umidade"] = float(umidade)
+    ESTADO_IOT["geladeira"]["status"] = status
+
+    # Salva no banco de dados para o historico (/api/iot/historico)
+    db = None
+    cursor = None
+    try:
+        db = obter_conexao()
+        cursor = db.cursor()
+
+        sql = """
+            INSERT INTO leituras (device_id, sensor, temperatura, umidade, timestamp)
+            VALUES (%s, %s, %s, %s, NOW())
+        """
+        cursor.execute(sql, (device_id, sensor, float(temperatura), float(umidade)))
+        db.commit()
+        print(f"[BANCO GELADEIRA] Salvo: {temperatura}°C | {umidade}% | {status}", flush=True)
+
+    except Exception as erro:
+        print("[ERRO SQL GELADEIRA]:", erro, flush=True)
+
+    finally:
+        if cursor:
+            cursor.close()
+        if db:
+            db.close()
+
+    return jsonify({"status": "Recebido com sucesso"}), 200
+
+# =====================================================
+# 2. EMPILHADEIRA - RECEBE RFID E DEVOLVE PRODUTO
 # =====================================================
 
 @app.route("/api/iot/rfid", methods=["POST"])
 def receber_rfid_wifi():
     global ULTIMA_TAG_LIDA
 
-    dados = request.get_json(silent=True) or {}
+    dados = request.get_json(force=True, silent=True) or {}
 
-    projeto = str(
-        dados.get("projeto", PROJETO)
-    ).strip().lower()
-
+    projeto = str(dados.get("projeto", PROJETO)).strip().lower()
     if projeto != PROJETO:
         print("[IOT] Projeto RFID ignorado:", projeto, flush=True)
         return jsonify({"erro": "Projeto invalido"}), 400
 
     tag_lida = str(dados.get("uid", "")).strip()
-
+    print("[RFID RECEBIDO]", tag_lida, flush=True)
     tag_limpa = (
         tag_lida.upper()
         .replace("0X", "")
@@ -3660,245 +3433,818 @@ def receber_rfid_wifi():
         return jsonify({"erro": "UID vazio"}), 400
 
     ULTIMA_TAG_LIDA = tag_limpa
-
     ESTADO_IOT["empilhadeira"]["online"] = True
     ESTADO_IOT["empilhadeira"]["ultima_tag"] = tag_limpa
 
-    print("\n========================================", flush=True)
-    print("[WIFI] RFID RECEBIDO", flush=True)
-    print("Projeto:", projeto, flush=True)
-    print("UID:", tag_limpa, flush=True)
-    print("========================================", flush=True)
-
     db = None
     cursor = None
-
     try:
         db = obter_conexao()
         cursor = db.cursor(dictionary=True)
 
-        # Busca aceitando 8 caracteres (73F1DAA6)
-        # ou 10 caracteres (73F1DAA6FE)
-
-        query = """
-            SELECT nome, localizacao
+        cursor.execute("""
+            SELECT produto_id, nome, localizacao, RFID
             FROM produto
-            WHERE
-                REPLACE(
-                    REPLACE(
-                        REPLACE(
-                            REPLACE(
-                                UPPER(TRIM(RFID)),
-                                '0X', ''
-                            ),
-                            ':', ''
-                        ),
-                        '-', ''
-                    ),
-                    ' ', ''
-                ) LIKE CONCAT(%s, '%%')
+            WHERE UPPER(TRIM(RFID)) = %s
             LIMIT 1
-        """
+        """, (tag_limpa,))
 
-        cursor.execute(query, (tag_limpa,))
         produto = cursor.fetchone()
 
-        query_rfid = """
-            INSERT INTO leituras
-            (device_id, sensor, rfid_uid)
-            VALUES (%s, %s, %s)
-        """
-
-        cursor.execute(
-            query_rfid,
-            ("flowtech-empilhadeira", "RFID", tag_limpa)
-        )
-
-        db.commit()
-
-        print("[MYSQL] UID RFID gravado com sucesso!", flush=True)
-
         if produto:
-            nome = str(
-                produto["nome"] or "Produto sem nome"
-            ).replace(";", ",").replace("\n", " ")
 
-            localizacao = str(
-                produto["localizacao"] or "Nao informada"
-            ).replace(";", ",").replace("\n", " ")
+            nome = produto["nome"]
+            localizacao = produto["localizacao"]
 
+            ESTADO_IOT["empilhadeira"]["online"] = True
+            ESTADO_IOT["empilhadeira"]["ultima_tag"] = tag_limpa
             ESTADO_IOT["empilhadeira"]["produto"] = nome
             ESTADO_IOT["empilhadeira"]["localizacao"] = localizacao
 
-            print("[BANCO] Produto:", nome, flush=True)
-            print("[BANCO] Localizacao:", localizacao, flush=True)
-            print("[RFID] Produto encontrado com sucesso!", flush=True)
+            print("[RFID] Produto encontrado:", nome, flush=True)
 
             return jsonify({
-                "encontrado": True,
-                "projeto": projeto,
-                "uid": tag_limpa,
+                "produto_id": produto["produto_id"],
                 "nome": nome,
-                "localizacao": localizacao
+                "localizacao": localizacao,
+                "uid": tag_limpa
             }), 200
 
-        ESTADO_IOT["empilhadeira"]["produto"] = "Tag nao cadastrada"
-        ESTADO_IOT["empilhadeira"]["localizacao"] = "Desconhecida"
+        else:
 
-        print("[BANCO] RFID nao cadastrado:", tag_limpa, flush=True)
+            ESTADO_IOT["empilhadeira"]["online"] = True
+            ESTADO_IOT["empilhadeira"]["ultima_tag"] = tag_limpa
+            ESTADO_IOT["empilhadeira"]["produto"] = "Produto nao cadastrado"
+            ESTADO_IOT["empilhadeira"]["localizacao"] = "--"
 
-        return jsonify({
-            "encontrado": False,
-            "projeto": projeto,
-            "uid": tag_limpa,
-            "mensagem": "Produto nao cadastrado"
-        }), 404
+            print("[RFID] Produto nao encontrado:", tag_limpa, flush=True)
 
-    except mysql.connector.Error as erro_sql:
-        if db:
-            db.rollback()
-
-        print("[ERRO SQL RFID WIFI]:", erro_sql, flush=True)
-
-        return jsonify({
-            "erro": "Erro no banco de dados",
-            "detalhes": str(erro_sql)
-        }), 500
+            return jsonify({
+                "erro": "Produto nao cadastrado",
+                "uid": tag_limpa
+            }), 404
 
     except Exception as erro:
-        if db:
-            db.rollback()
-
-        print("[ERRO RFID WIFI]:", erro, flush=True)
-
-        return jsonify({
-            "erro": "Erro ao processar RFID",
-            "detalhes": str(erro)
-        }), 500
+        print("[ERRO SQL RFID]:", erro, flush=True)
+        return jsonify({"erro": "Erro interno"}), 500
 
     finally:
         if cursor:
             cursor.close()
-
         if db:
             db.close()
 
-# =====================================================
-# 2. GELADEIRA - RECEBE TEMPERATURA E UMIDADE
-# =====================================================
+            
+# --- TELA DE RELATORIO ---
+            
+def obter_periodo_relatorio():
 
-@app.route("/api/iot/geladeira", methods=["POST"])
-def receber_geladeira_wifi():
-    dados = request.get_json(silent=True) or {}
+    hoje = date.today()
 
-    projeto = str(
-        dados.get("projeto", "")
-    ).strip().lower()
+    inicio_texto = request.args.get("inicio", "").strip()
+    fim_texto = request.args.get("fim", "").strip()
 
-    if projeto != PROJETO:
-        print("[IOT] Projeto ignorado:", projeto, flush=True)
-        return jsonify({"erro": "Projeto invalido"}), 400
+    try:
 
-    db = None
+        if inicio_texto:
+            inicio = date.fromisoformat(inicio_texto)
+
+        else:
+            indice_mes = hoje.year * 12 + hoje.month - 1 - 11
+
+            ano = indice_mes // 12
+            mes = indice_mes % 12 + 1
+
+            inicio = date(ano, mes, 1)
+
+        fim = (
+            date.fromisoformat(fim_texto)
+            if fim_texto
+            else hoje
+        )
+
+    except ValueError:
+        raise ValueError("Informe datas válidas.")
+
+    if inicio > fim:
+        raise ValueError(
+            "A data inicial não pode ser maior que a data final."
+        )
+
+    return inicio, fim
+
+
+def fim_periodo_relatorio(data_final):
+
+    return datetime.combine(
+        data_final + timedelta(days=1),
+        datetime.min.time()
+    )
+
+
+def formatar_data_relatorio(valor):
+
+    if valor is None:
+        return "—"
+
+    if isinstance(valor, datetime):
+        return valor.strftime("%d/%m/%Y %H:%M")
+
+    if isinstance(valor, date):
+        return valor.strftime("%d/%m/%Y")
+
+    return str(valor)
+
+
+def formatar_texto_relatorio(valor):
+
+    if valor is None or valor == "":
+        return "—"
+
+    return str(valor)
+
+
+def executar_consulta_relatorio(cursor, sql, parametros=()):
+
+    cursor.execute(sql, parametros)
+
+    return cursor.fetchall()
+
+
+def gerar_meses_relatorio(inicio, fim):
+
+    meses = []
+
+    ano = inicio.year
+    mes = inicio.month
+
+    while (ano, mes) <= (fim.year, fim.month):
+
+        meses.append((ano, mes))
+
+        mes += 1
+
+        if mes > 12:
+            mes = 1
+            ano += 1
+
+    return meses
+
+
+# ----------------------------------------------------------
+# TELA PRINCIPAL DE RELATÓRIOS
+# ----------------------------------------------------------
+
+
+# ----------------------------------------------------------
+# TELA PRINCIPAL DE RELATÓRIOS
+# ----------------------------------------------------------
+
+@app.route("/relatorios")
+def relatorios():
+
+    if not session.get("funcionario_id"):
+        return redirect(url_for("login"))
+
+    try:
+        inicio, fim = obter_periodo_relatorio()
+
+    except ValueError as erro:
+        flash(str(erro), "erro")
+        return redirect(url_for("relatorios"))
+
+    conexao = None
     cursor = None
 
     try:
-        device_id = dados.get("device_id", "flowtech-geladeira")
-        temperatura = float(dados["temperatura"])
-        umidade = float(dados["umidade"])
-        status_geladeira = dados.get("status", "NORMAL")
 
-        if not -40 <= temperatura <= 80:
-            raise ValueError("Temperatura fora do intervalo esperado.")
+        conexao = obter_conexao()
 
-        if not 0 <= umidade <= 100:
-            raise ValueError("Umidade fora do intervalo esperado.")
-
-        ESTADO_IOT["geladeira"]["online"] = True
-        ESTADO_IOT["geladeira"]["temperatura"] = temperatura
-        ESTADO_IOT["geladeira"]["umidade"] = umidade
-        ESTADO_IOT["geladeira"]["status"] = status_geladeira
-
-        print("\n================================", flush=True)
-        print("[WIFI] LEITURA DA GELADEIRA", flush=True)
-        print("================================", flush=True)
-
-        print("Projeto:", projeto, flush=True)
-        print("Dispositivo:", device_id, flush=True)
-        print("Temperatura:", temperatura, "C", flush=True)
-        print("Umidade:", umidade, "%", flush=True)
-        print("Status:", status_geladeira, flush=True)
-
-        db = obter_conexao()
-        cursor = db.cursor()
-
-        query = """
-            INSERT INTO leituras
-            (device_id, sensor, temperatura, umidade)
-            VALUES (%s, %s, %s, %s)
-        """
-
-        cursor.execute(
-            query,
-            (device_id, "DHT11", temperatura, umidade)
+        # CORREÇÃO: CURSOR BUFFERED
+        cursor = conexao.cursor(
+            dictionary=True,
+            buffered=True
         )
 
-        db.commit()
+        fim_exclusivo = fim_periodo_relatorio(fim)
 
-        print(
-            "[MYSQL] Leitura da geladeira gravada com sucesso!",
-            flush=True
+        # ==================================================
+        # TOTAL DE PEDIDOS DE ENTRADA
+        # ==================================================
+
+        cursor.execute("""
+            SELECT COUNT(*) AS total
+            FROM pedido_entrada
+            WHERE data_hora >= %s
+            AND data_hora < %s
+        """, (inicio, fim_exclusivo))
+
+        total_entradas = int(
+            cursor.fetchone()["total"] or 0
         )
 
-        return jsonify({
-            "sucesso": True,
-            "projeto": projeto,
-            "temperatura": temperatura,
-            "umidade": umidade,
-            "status": status_geladeira
-        }), 200
+        # ==================================================
+        # TOTAL DE PEDIDOS DE SAÍDA
+        # ==================================================
 
-    except mysql.connector.Error as erro_sql:
-        if db:
-            db.rollback()
+        cursor.execute("""
+            SELECT COUNT(*) AS total
+            FROM pedido_saida
+            WHERE data_hora >= %s
+            AND data_hora < %s
+        """, (inicio, fim_exclusivo))
 
-        print("[ERRO SQL GELADEIRA WIFI]:", erro_sql, flush=True)
+        total_saidas = int(
+            cursor.fetchone()["total"] or 0
+        )
 
-        return jsonify({
-            "erro": "Erro no banco de dados",
-            "detalhes": str(erro_sql)
-        }), 500
+        # ==================================================
+        # TOTAL DE PRODUTOS
+        # ==================================================
 
-    except Exception as erro:
-        if db:
-            db.rollback()
+        cursor.execute("""
+            SELECT COUNT(*) AS total
+            FROM produto
+        """)
 
-        print("[ERRO GELADEIRA WIFI]:", erro, flush=True)
+        total_produtos = int(
+            cursor.fetchone()["total"] or 0
+        )
 
-        return jsonify({
-            "erro": "Erro ao processar dados da geladeira",
-            "detalhes": str(erro)
-        }), 500
+        # ==================================================
+        # TOTAL DE FORNECEDORES
+        # ==================================================
+
+        cursor.execute("""
+            SELECT COUNT(*) AS total
+            FROM fornecedor
+        """)
+
+        total_fornecedores = int(
+            cursor.fetchone()["total"] or 0
+        )
+
+        # ==================================================
+        # TOTAL DE FUNCIONÁRIOS
+        # ==================================================
+
+        cursor.execute("""
+            SELECT COUNT(*) AS total
+            FROM funcionario
+        """)
+
+        resultado = cursor.fetchone()
+
+        total_funcionarios = int(
+            resultado["total"] or 0
+        )
+
+        # ==================================================
+        # QUANTIDADE DE UNIDADES DE ENTRADA POR MÊS
+        # ==================================================
+
+        cursor.execute("""
+            SELECT
+                DATE_FORMAT(pe.data_hora, '%Y-%m') AS mes,
+                COALESCE(SUM(ipe.quantidade), 0) AS total
+
+            FROM pedido_entrada AS pe
+
+            LEFT JOIN itempedido_entrada AS ipe
+                ON ipe.pedido_entrada_id = pe.pedido_entrada_id
+
+            WHERE pe.data_hora >= %s
+            AND pe.data_hora < %s
+
+            GROUP BY DATE_FORMAT(pe.data_hora, '%Y-%m')
+
+            ORDER BY mes
+        """, (inicio, fim_exclusivo))
+
+        # CORREÇÃO: CONSUMIR OS RESULTADOS ANTES DA PRÓXIMA CONSULTA
+        entradas_mes = cursor.fetchall()
+
+        # ==================================================
+        # QUANTIDADE DE UNIDADES DE SAÍDA POR MÊS
+        # ==================================================
+
+        cursor.execute("""
+            SELECT
+                DATE_FORMAT(ps.data_hora, '%Y-%m') AS mes,
+                COALESCE(SUM(ips.quantidade), 0) AS total
+
+            FROM pedido_saida AS ps
+
+            LEFT JOIN itempedido_saida AS ips
+                ON ips.pedido_saida_id = ps.pedido_saida_id
+
+            WHERE ps.data_hora >= %s
+            AND ps.data_hora < %s
+
+            GROUP BY DATE_FORMAT(ps.data_hora, '%Y-%m')
+
+            ORDER BY mes
+        """, (inicio, fim_exclusivo))
+
+        # CORREÇÃO: CONSUMIR OS RESULTADOS DA CONSULTA
+        saidas_mes = cursor.fetchall()
+
+        # ==================================================
+        # ORGANIZA OS DADOS DO GRÁFICO
+        # ==================================================
+
+        mapa_entradas = {
+            item["mes"]: int(item["total"] or 0)
+            for item in entradas_mes
+        }
+
+        mapa_saidas = {
+            item["mes"]: int(item["total"] or 0)
+            for item in saidas_mes
+        }
+
+        meses = gerar_meses_relatorio(inicio, fim)
+
+        nomes_meses = [
+            "Jan", "Fev", "Mar", "Abr",
+            "Mai", "Jun", "Jul", "Ago",
+            "Set", "Out", "Nov", "Dez"
+        ]
+
+        labels = []
+        valores_entrada = []
+        valores_saida = []
+
+        for ano, mes in meses:
+
+            chave = f"{ano:04d}-{mes:02d}"
+
+            labels.append(
+                f"{nomes_meses[mes - 1]}/{str(ano)[2:]}"
+            )
+
+            valores_entrada.append(
+                mapa_entradas.get(chave, 0)
+            )
+
+            valores_saida.append(
+                mapa_saidas.get(chave, 0)
+            )
+
+        grafico = {
+            "labels": labels,
+            "entradas": valores_entrada,
+            "saidas": valores_saida
+        }
+
+        # ==================================================
+        # ENVIA OS DADOS PARA O HTML
+        # ==================================================
+
+        return render_template(
+            "relatorio.html",
+            total_entradas=total_entradas,
+            total_saidas=total_saidas,
+            total_produtos=total_produtos,
+            total_fornecedores=total_fornecedores,
+            total_funcionarios=total_funcionarios,
+            grafico=grafico,
+            inicio=inicio.isoformat(),
+            fim=fim.isoformat(),
+            inicio_br=inicio.strftime("%d/%m/%Y"),
+            fim_br=fim.strftime("%d/%m/%Y")
+        )
+
+    except Exception:
+
+        app.logger.exception(
+            "ERRO AO CARREGAR A TELA DE RELATÓRIOS"
+        )
+
+        flash(
+            "Não foi possível carregar os relatórios. "
+            "Consulte o terminal do Flask.",
+            "erro"
+        )
+
+        return redirect(url_for("dashboard"))
 
     finally:
-        if cursor:
+
+        if cursor is not None:
             cursor.close()
 
-        if db:
-            db.close()
+        if conexao is not None:
+            conexao.close()
+
+# ----------------------------------------------------------
+# GERAÇÃO DOS DOCUMENTOS
+# ----------------------------------------------------------
+
+@app.route("/relatorios/documento/<tipo>")
+def gerar_relatorio_documento(tipo):
+
+    if not session.get("funcionario_id"):
+        return redirect(url_for("login"))
+
+    titulos = {
+        "entradas": "Relatório de Entradas de Produtos",
+        "saidas": "Relatório de Saídas de Produtos",
+        "produtos": "Relatório de Produtos Cadastrados",
+        "fornecedores": "Relatório de Fornecedores Cadastrados",
+        "funcionarios": "Relatório de Funcionários Cadastrados"
+    }
+
+    if tipo not in titulos:
+        flash("Tipo de relatório inválido.", "erro")
+        return redirect(url_for("relatorios"))
+
+    try:
+        inicio, fim = obter_periodo_relatorio()
+
+    except ValueError as erro:
+        flash(str(erro), "erro")
+        return redirect(url_for("relatorios"))
+
+    conexao = None
+    cursor = None
+
+    try:
+
+        conexao = obter_conexao()
+        cursor = conexao.cursor(dictionary=True)
+
+        fim_exclusivo = fim_periodo_relatorio(fim)
+
+        # ==================================================
+        # RELATÓRIO DE ENTRADAS
+        # ==================================================
+
+        if tipo == "entradas":
+
+            registros = executar_consulta_relatorio(
+                cursor,
+                """
+                SELECT
+                    pe.pedido_entrada_id,
+                    pe.data_hora,
+                    p.nome AS produto,
+                    ipe.quantidade,
+                    f.nome AS fornecedor,
+                    fun.nome AS funcionario,
+                    pe.status_pedido,
+                    pe.descricao
+
+                FROM pedido_entrada AS pe
+
+                LEFT JOIN itempedido_entrada AS ipe
+                    ON ipe.pedido_entrada_id = pe.pedido_entrada_id
+
+                LEFT JOIN produto AS p
+                    ON p.produto_id = ipe.produto_id
+
+                LEFT JOIN fornecedor AS f
+                    ON f.fornecedor_id = pe.fornecedor_id
+
+                LEFT JOIN funcionario AS fun
+                    ON fun.funcionario_id = pe.funcionario_id
+
+                WHERE pe.data_hora >= %s
+                AND pe.data_hora < %s
+
+                ORDER BY
+                    pe.data_hora DESC,
+                    pe.pedido_entrada_id DESC
+                """,
+                (inicio, fim_exclusivo)
+            )
+
+            colunas = [
+                "Pedido",
+                "Data e hora",
+                "Produto",
+                "Quantidade",
+                "Fornecedor",
+                "Funcionário",
+                "Status",
+                "Descrição"
+            ]
+
+            linhas = [
+                [
+                    formatar_texto_relatorio(r["pedido_entrada_id"]),
+                    formatar_data_relatorio(r["data_hora"]),
+                    formatar_texto_relatorio(r["produto"]),
+                    formatar_texto_relatorio(r["quantidade"]),
+                    formatar_texto_relatorio(r["fornecedor"]),
+                    formatar_texto_relatorio(r["funcionario"]),
+                    formatar_texto_relatorio(r["status_pedido"]),
+                    formatar_texto_relatorio(r["descricao"])
+                ]
+                for r in registros
+            ]
+
+            periodo = (
+                f"De {inicio.strftime('%d/%m/%Y')} "
+                f"até {fim.strftime('%d/%m/%Y')}"
+            )
+
+        # ==================================================
+        # RELATÓRIO DE SAÍDA
+        # ==================================================
+
+        elif tipo == "saidas":
+
+            registros = executar_consulta_relatorio(
+                cursor,
+                """
+                SELECT
+                    ps.pedido_saida_id,
+                    ps.data_hora,
+                    p.nome AS produto,
+                    ips.quantidade,
+                    c.nome AS cliente,
+                    fun.nome AS funcionario,
+                    ps.status_pedido,
+                    ps.descricao
+
+                FROM pedido_saida AS ps
+
+                LEFT JOIN itempedido_saida AS ips
+                    ON ips.pedido_saida_id = ps.pedido_saida_id
+
+                LEFT JOIN produto AS p
+                    ON p.produto_id = ips.produto_id
+
+                LEFT JOIN cliente AS c
+                    ON c.cliente_id = ps.cliente_id
+
+                LEFT JOIN funcionario AS fun
+                    ON fun.funcionario_id = ps.funcionario_id
+
+                WHERE ps.data_hora >= %s
+                AND ps.data_hora < %s
+
+                ORDER BY
+                    ps.data_hora DESC,
+                    ps.pedido_saida_id DESC
+                """,
+                (inicio, fim_exclusivo)
+            )
+
+            colunas = [
+                "Pedido",
+                "Data e hora",
+                "Produto",
+                "Quantidade",
+                "Cliente",
+                "Funcionário",
+                "Status",
+                "Descrição"
+            ]
+
+            linhas = [
+                [
+                    formatar_texto_relatorio(r["pedido_saida_id"]),
+                    formatar_data_relatorio(r["data_hora"]),
+                    formatar_texto_relatorio(r["produto"]),
+                    formatar_texto_relatorio(r["quantidade"]),
+                    formatar_texto_relatorio(r["cliente"]),
+                    formatar_texto_relatorio(r["funcionario"]),
+                    formatar_texto_relatorio(r["status_pedido"]),
+                    formatar_texto_relatorio(r["descricao"])
+                ]
+                for r in registros
+            ]
+
+            periodo = (
+                f"De {inicio.strftime('%d/%m/%Y')} "
+                f"até {fim.strftime('%d/%m/%Y')}"
+            )
+
+        # ==================================================
+        # RELATÓRIO DE PRODUTOS
+        # ==================================================
+
+        elif tipo == "produtos":
+
+            registros = executar_consulta_relatorio(
+                cursor,
+                """
+                SELECT
+                    p.produto_id,
+                    p.nome,
+                    p.categoria,
+                    p.tipo_produto,
+
+                    COALESCE(
+                        e.quantidade_atual,
+                        0
+                    ) AS quantidade_atual,
+
+                    p.estoque_minimo,
+                    p.lote,
+                    p.validade,
+                    p.localizacao,
+                    p.RFID
+
+                FROM produto AS p
+
+                LEFT JOIN (
+                    SELECT
+                        produto_id,
+                        SUM(quantidade) AS quantidade_atual
+
+                    FROM estoque
+
+                    GROUP BY produto_id
+
+                ) AS e
+
+                    ON e.produto_id = p.produto_id
+
+                ORDER BY p.nome ASC
+                """
+            )
+
+            colunas = [
+                "ID",
+                "Produto",
+                "Categoria",
+                "Tipo",
+                "Estoque atual",
+                "Estoque mínimo",
+                "Lote",
+                "Validade",
+                "Localização",
+                "RFID"
+            ]
+
+            linhas = [
+                [
+                    formatar_texto_relatorio(r["produto_id"]),
+                    formatar_texto_relatorio(r["nome"]),
+                    formatar_texto_relatorio(r["categoria"]),
+                    formatar_texto_relatorio(r["tipo_produto"]),
+                    formatar_texto_relatorio(r["quantidade_atual"]),
+                    formatar_texto_relatorio(r["estoque_minimo"]),
+                    formatar_texto_relatorio(r["lote"]),
+                    formatar_data_relatorio(r["validade"]),
+                    formatar_texto_relatorio(r["localizacao"]),
+                    formatar_texto_relatorio(r["RFID"])
+                ]
+                for r in registros
+            ]
+
+            periodo = "Todos os produtos cadastrados"
+
+        # ==================================================
+        # RELATÓRIO DE FORNECEDORES
+        # ==================================================
+
+        elif tipo == "fornecedores":
+
+            registros = executar_consulta_relatorio(
+                cursor,
+                """
+                SELECT
+                    fornecedor_id,
+                    nome,
+                    CNPJ,
+                    e_mail,
+                    telefone,
+                    endereco
+
+                FROM fornecedor
+
+                ORDER BY nome ASC
+                """
+            )
+
+            colunas = [
+                "ID",
+                "Fornecedor",
+                "CNPJ",
+                "E-mail",
+                "Telefone",
+                "Endereço"
+            ]
+
+            linhas = [
+                [
+                    formatar_texto_relatorio(r["fornecedor_id"]),
+                    formatar_texto_relatorio(r["nome"]),
+                    formatar_texto_relatorio(r["CNPJ"]),
+                    formatar_texto_relatorio(r["e_mail"]),
+                    formatar_texto_relatorio(r["telefone"]),
+                    formatar_texto_relatorio(r["endereco"])
+                ]
+                for r in registros
+            ]
+
+            periodo = "Todos os fornecedores cadastrados"
+
+        # ==================================================
+        # RELATÓRIO DE FUNCIONÁRIOS
+        # ==================================================
+
+        elif tipo == "funcionarios":
+
+            registros = executar_consulta_relatorio(
+                cursor,
+                """
+                SELECT
+                    funcionario_id,
+                    nome,
+                    e_mail,
+                    setor,
+                    cargo,
+                    turno,
+                    telefone
+
+                FROM funcionario
+
+                ORDER BY nome ASC
+                """
+            )
+
+            colunas = [
+                "ID",
+                "Funcionário",
+                "E-mail",
+                "Setor",
+                "Cargo",
+                "Turno",
+                "Telefone"
+            ]
+
+            linhas = [
+                [
+                    formatar_texto_relatorio(r["funcionario_id"]),
+                    formatar_texto_relatorio(r["nome"]),
+                    formatar_texto_relatorio(r["e_mail"]),
+                    formatar_texto_relatorio(r["setor"]),
+                    formatar_texto_relatorio(r["cargo"]),
+                    formatar_texto_relatorio(r["turno"]),
+                    formatar_texto_relatorio(r["telefone"])
+                ]
+                for r in registros
+            ]
+
+            periodo = "Todos os funcionários cadastrados"
+
+        else:
+            raise ValueError("Tipo de relatório não reconhecido.")
+
+        # ENVIA OS DADOS PARA A FOLHA DO DOCUMENTO
+
+        return render_template(
+            "documento_relatorio.html",
+            titulo=titulos[tipo],
+            tipo=tipo,
+            colunas=colunas,
+            linhas=linhas,
+            total_registros=len(linhas),
+            gerado_em=datetime.now().strftime("%d/%m/%Y às %H:%M"),
+            periodo=periodo,
+            inicio=inicio.isoformat(),
+            fim=fim.isoformat()
+        )
+
+    except Exception:
+
+        app.logger.exception(
+            "ERRO AO GERAR DOCUMENTO: %s",
+            tipo
+        )
+
+        flash(
+            "Não foi possível gerar o documento. "
+            "Consulte o terminal do Flask.",
+            "erro"
+        )
+
+        return redirect(
+            url_for(
+                "relatorios",
+                inicio=inicio.isoformat(),
+                fim=fim.isoformat()
+            )
+        )
+
+    finally:
+
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None:
+            conexao.close()
+
 
 if __name__ == "__main__":
-
-    thread_usb = threading.Thread(
-        target=escutar_esp32_cabo,
-        daemon=True
-    )
-
-    thread_usb.start()
-
     app.run(
-        host='0.0.0.0',
-        port=3000,
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", "5000")),
         debug=True,
         use_reloader=False
     )

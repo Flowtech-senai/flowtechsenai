@@ -1,3 +1,4 @@
+
 {% extends "base.html" %}
 
 {% block conteudo %}
@@ -173,6 +174,10 @@
                         Última Tag RFID (Empilhadeira)
                     </span>
 
+                    <span id="statusRfid" class="badge bg-secondary mb-2">
+                        LEITOR OFFLINE
+                    </span>
+
                     <strong id="valorRfid" class="h6 mb-0 text-primary d-block">
                         Nenhuma leitura
                     </strong>
@@ -281,16 +286,21 @@
 
 <script>
     let graficoInstance = null;
+
     const horarios = [];
     const temperaturas = [];
     const umidades = [];
+
     const MAX_PONTOS = 15;
 
     const ctx = document.getElementById('graficoEsp32').getContext('2d');
+
     graficoInstance = new Chart(ctx, {
         type: 'line',
+
         data: {
             labels: horarios,
+
             datasets: [
                 {
                     label: 'Temperatura (°C)',
@@ -312,9 +322,11 @@
                 }
             ]
         },
+
         options: {
             responsive: true,
             maintainAspectRatio: false,
+
             scales: {
                 y: {
                     beginAtZero: true
@@ -323,10 +335,17 @@
         }
     });
 
+
+    // =====================================================
+    // CARREGAR HISTÓRICO INICIAL DA GELADEIRA
+    // =====================================================
+
     async function carregarHistoricoInicial() {
         try {
             const resp = await fetch('/api/iot/historico');
+
             if (!resp.ok) return;
+
             const lista = await resp.json();
 
             lista.forEach(item => {
@@ -334,80 +353,181 @@
                 temperaturas.push(item.temperatura);
                 umidades.push(item.umidade);
             });
+
             graficoInstance.update();
+
         } catch (e) {
             console.error("Erro ao carregar histórico:", e);
         }
     }
 
+
+    // =====================================================
+    // ATUALIZAR DADOS DO DASHBOARD
+    // =====================================================
+
     async function carregarDadosGrafico() {
         try {
-            const response = await fetch('/api/iot');
+            const response = await fetch('/api/iot', {
+                cache: 'no-store'
+            });
+
             if (!response.ok) return;
 
             const dados = await response.json();
 
-            // Atualiza Card RFID (Empilhadeira)
+
+            // =====================================================
+            // RFID - EMPILHADEIRA
+            // =====================================================
+
             const emp = dados.empilhadeira;
+
             const valorRfid = document.getElementById('valorRfid');
             const detalheRfid = document.getElementById('detalheRfid');
+            const statusRfid = document.getElementById('statusRfid');
 
             if (emp) {
-                if (emp.ultima_tag && emp.ultima_tag !== "--") {
-                    valorRfid.innerText = emp.produto;
-                    detalheRfid.innerText = `Tag: ${emp.ultima_tag} | Localização: ${emp.localizacao}`;
-                } else if (emp.online) {
-                    valorRfid.innerText = "Leitor Online";
-                    detalheRfid.innerText = "Conectado na rede. Aguardando tag...";
+
+                // Verifica se existe uma tag recebida
+                const possuiLeitura =
+                    emp.ultima_tag &&
+                    emp.ultima_tag !== "--";
+
+                // Se recebeu uma tag, considera o leitor online
+                const leitorOnline =
+                    emp.online === true || Boolean(possuiLeitura);
+
+                // Atualiza o indicador de conexão
+                if (leitorOnline) {
+
+                    statusRfid.innerText = "LEITOR ONLINE";
+                    statusRfid.className = "badge bg-success mb-2";
+
                 } else {
-                    valorRfid.innerText = "Leitor Offline";
-                    detalheRfid.innerText = "Aguardando conexão do ESP32...";
+
+                    statusRfid.innerText = "LEITOR OFFLINE";
+                    statusRfid.className = "badge bg-secondary mb-2";
+                }
+
+                // Atualiza informações do produto
+                if (possuiLeitura) {
+
+                    valorRfid.innerText =
+                        emp.produto || "Produto não identificado";
+
+                    detalheRfid.innerText =
+                        `Tag: ${emp.ultima_tag} | Localização: ${emp.localizacao || "--"}`;
+
+                } else if (leitorOnline) {
+
+                    valorRfid.innerText = "Aguardando leitura";
+
+                    detalheRfid.innerText =
+                        "Conectado na rede. Aguardando tag...";
+
+                } else {
+
+                    valorRfid.innerText = "Nenhuma leitura";
+
+                    detalheRfid.innerText =
+                        "Aguardando conexão do ESP32...";
                 }
             }
 
-            // Atualiza Geladeira, LEDs e Gráfico
+
+            // =====================================================
+            // GELADEIRA - TEMPERATURA, UMIDADE E LEDs
+            // =====================================================
+
             const gel = dados.geladeira;
+
             if (gel && gel.online) {
-                document.getElementById('ultimaTemperatura').innerText = `Temperatura: ${gel.temperatura} °C`;
-                document.getElementById('ultimaUmidade').innerText = `Umidade: ${gel.umidade}%`;
 
-                const textoLed1 = document.getElementById('textoLed1');
-                const bolinhaLed1 = document.getElementById('bolinhaLed1');
-                const textoLed2 = document.getElementById('textoLed2');
-                const bolinhaLed2 = document.getElementById('bolinhaLed2');
+                document.getElementById('ultimaTemperatura').innerText =
+                    `Temperatura: ${gel.temperatura} °C`;
 
-                if (gel.status === "CRITICO" || parseFloat(gel.temperatura) > 10) {
+                document.getElementById('ultimaUmidade').innerText =
+                    `Umidade: ${gel.umidade}%`;
+
+                const textoLed1 =
+                    document.getElementById('textoLed1');
+
+                const bolinhaLed1 =
+                    document.getElementById('bolinhaLed1');
+
+                const textoLed2 =
+                    document.getElementById('textoLed2');
+
+                const bolinhaLed2 =
+                    document.getElementById('bolinhaLed2');
+
+
+                if (
+                    gel.status === "CRITICO" ||
+                    parseFloat(gel.temperatura) > 10
+                ) {
+
                     textoLed1.innerText = "DESLIGADO";
+
                     bolinhaLed1.classList.remove("led-on-green");
+
                     textoLed2.innerText = "LIGADO (ALERTA)";
+
                     bolinhaLed2.classList.add("led-on-red");
+
                 } else {
+
                     textoLed1.innerText = "LIGADO (NORMAL)";
+
                     bolinhaLed1.classList.add("led-on-green");
+
                     textoLed2.innerText = "DESLIGADO";
+
                     bolinhaLed2.classList.remove("led-on-red");
                 }
 
+
+                // Atualiza gráfico
                 const agora = new Date().toLocaleTimeString();
+
                 if (horarios.length >= MAX_PONTOS) {
                     horarios.shift();
                     temperaturas.shift();
                     umidades.shift();
                 }
+
                 horarios.push(agora);
-                temperaturas.push(parseFloat(gel.temperatura));
-                umidades.push(parseFloat(gel.umidade));
+
+                temperaturas.push(
+                    parseFloat(gel.temperatura)
+                );
+
+                umidades.push(
+                    parseFloat(gel.umidade)
+                );
+
                 graficoInstance.update();
             }
+
         } catch (erro) {
             console.error("Erro no monitoramento IoT:", erro);
         }
     }
 
+
+    // =====================================================
+    // INICIAR MONITORAMENTO
+    // =====================================================
+
     carregarHistoricoInicial().then(() => {
+
         carregarDadosGrafico();
+
         setInterval(carregarDadosGrafico, 2000);
+
     });
+
 </script>
 
 {% endblock %}

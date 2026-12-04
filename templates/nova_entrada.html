@@ -3,1058 +3,842 @@
 
 <style>
     body {
-        background: #cdccccc0 !important;
+        background: #f0f7f4 !important;
         color: #333 !important;
+    }
+
+    .pagina-entrada {
+        padding: 25px;
+    }
+
+    .titulo-pagina {
+        color: #007E83;
+        font-weight: 700;
+        margin-bottom: 5px;
+    }
+
+    .subtitulo {
+        color: #6c757d;
+        margin-bottom: 25px;
     }
 
     .card {
         border: none;
         border-radius: 15px;
-    }
-
-    .card,
-    .card-body,
-    .table {
-        color: #333 !important;
+        margin-bottom: 22px;
+        box-shadow: 0 3px 12px rgba(0, 0, 0, 0.06);
     }
 
     .card-header {
-        color: #007E83 !important;
+        background: #fff;
+        color: #007E83;
+        font-weight: 700;
+        border-bottom: 1px solid #e8eeee;
+        padding: 17px 20px;
+        border-radius: 15px 15px 0 0 !important;
     }
 
-    .table th {
-        color: #007E83;
-        white-space: nowrap;
+    .card-body {
+        padding: 22px;
     }
 
     .form-label {
-        color: #555;
         font-weight: 600;
-        font-size: 14px;
-    }
-
-    .main-title {
-        color: #007E83;
-        font-weight: 700;
-        letter-spacing: 1px;
-        text-align: center;
-    }
-
-    .btn-success {
-        background-color: #007E83;
-        border-color: #007E83;
-    }
-
-    .btn-success:hover {
-        background-color: #00666a;
-        border-color: #00666a;
+        color: #444;
     }
 
     .form-control,
     .form-select {
-        border-radius: 8px;
+        border-radius: 9px;
+        padding: 10px 12px;
+        border: 1px solid #d9e3e0;
     }
 
-    .section-title {
+    .form-control:focus,
+    .form-select:focus {
+        border-color: #007E83;
+        box-shadow: 0 0 0 0.15rem rgba(0, 126, 131, 0.15);
+    }
+
+    .btn-principal {
+        background: #007E83;
+        color: white;
+        border: none;
+        border-radius: 9px;
+        padding: 10px 20px;
+        font-weight: 600;
+    }
+
+    .btn-principal:hover {
+        background: #00666a;
+        color: white;
+    }
+
+    .btn-adicionar {
+        background: #e2f3ef;
+        color: #007E83;
+        border: 1px solid #b8ddd5;
+        border-radius: 9px;
+        padding: 10px 18px;
+        font-weight: 600;
+    }
+
+    .btn-adicionar:hover {
+        background: #cce9e2;
+        color: #00666a;
+    }
+
+    .table {
+        vertical-align: middle;
+    }
+
+    .table thead th {
+        background: #e8f3f0;
         color: #007E83;
         font-weight: 700;
-        font-size: 16px;
-    }
-
-    .total-box {
-        background: #e8f5f3;
-        border-radius: 10px;
-        padding: 12px 18px;
+        white-space: nowrap;
     }
 
     .table td {
         vertical-align: middle;
     }
 
-    .card {
-        margin-bottom: 18px;
+    .total-container {
+        background: #e8f3f0;
+        border-radius: 12px;
+        padding: 17px;
+        text-align: right;
+        margin-top: 15px;
+    }
+
+    .total-container span {
+        color: #007E83;
+        font-weight: 700;
+        font-size: 22px;
+    }
+
+    .badge-status {
+        padding: 7px 11px;
+        border-radius: 20px;
+    }
+
+    .mensagem-vazia {
+        text-align: center;
+        color: #888;
+        padding: 25px;
+    }
+
+    .acoes-tabela {
+        white-space: nowrap;
+    }
+
+    @media (max-width: 768px) {
+        .pagina-entrada {
+            padding: 12px;
+        }
+
+        .card-body {
+            padding: 15px;
+        }
     }
 </style>
 
-<!-- MENSAGENS DO FLASK -->
-<div class="container mt-3">
+<div class="pagina-entrada">
 
-    {% with messages = get_flashed_messages(with_categories=true) %}
-    {% if messages %}
-    {% for category, message in messages %}
-    {% endfor %}
-    {% endif %}
+    <div class="mb-4">
+        <h2 class="titulo-pagina">
+            <i class="bi bi-box-arrow-in-down"></i>
+            Nova entrada
+        </h2>
+        <p class="subtitulo">
+            Cadastre a entrada de produtos no estoque.
+        </p>
+    </div>
+
+    {% with mensagens = get_flashed_messages(with_categories=true) %}
+        {% if mensagens %}
+            {% for categoria, mensagem in mensagens %}
+                <div class="alert alert-{{ categoria }} alert-dismissible fade show">
+                    {{ mensagem }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                </div>
+            {% endfor %}
+        {% endif %}
     {% endwith %}
 
-</div>
-
-
-<div class="container py-3">
-
-    <h1 class="main-title mb-4">
-        {% if modo_edicao %}
-        Editar pedido{{ pedido_edicao.pedido_entrada_id }}
-        {% else %}
-        Nova entrada de pedido
-        {% endif %}
-    </h1>
-
     <form
-        action="{{ url_for('salvar_edicao_entrada', pedido_id=pedido_edicao.pedido_entrada_id) if modo_edicao else url_for('salvar_movimentacao_entrada') }}"
-        method="POST" id="form-entrada">
+        id="form-entrada"
+        method="POST"
+        action="{% if modo_edicao %}{{ url_for('salvar_edicao_entrada', pedido_id=pedido_edicao.pedido_entrada_id) }}{% else %}{{ url_for('salvar_movimentacao_entrada') }}{% endif %}"
+    >
 
-        <!-- DADOS GERAIS DA ENTRADA -->
-        <div class="card p-3 shadow-sm">
-
-            <h6 class="section-title mb-3">
+        <!-- DADOS DA ENTRADA -->
+        <div class="card">
+            <div class="card-header">
                 <i class="bi bi-clipboard-data"></i>
                 Dados da entrada
-            </h6>
+            </div>
 
-            <div class="row g-3">
+            <div class="card-body">
+                <div class="row g-3">
 
-                <div class="col-md-4">
-                    <label class="form-label">Fornecedor:</label>
+                    <div class="col-md-6">
+                        <label class="form-label">Fornecedor</label>
+                        <select
+                            class="form-select"
+                            name="fornecedor_id"
+                            id="fornecedor"
+                            required
+                        >
+                            <option value="">Selecione um fornecedor</option>
 
-                    <select name="fornecedor_id" class="form-select bg-light" required>
+                            {% for fornecedor in fornecedores %}
+                                <option value="{{ fornecedor.fornecedor_id }}" {% if modo_edicao and pedido_edicao.fornecedor_id == fornecedor.fornecedor_id %}selected{% endif %}>
+                                    {{ fornecedor.nome }}
+                                </option>
+                            {% endfor %}
+                        </select>
+                    </div>
 
-                        <option value="">Selecione o fornecedor...</option>
+                    <div class="col-md-6">
+                        <label class="form-label">Funcionário responsável</label>
+                        <select
+                            class="form-select"
+                            name="funcionario_id"
+                            id="funcionario"
+                            required
+                        >
+                            <option value="">Selecione um funcionário</option>
 
-                        {% for f in fornecedores %}
-                        <option value="{{ f.fornecedor_id or f.id }}" {% if modo_edicao and (f.fornecedor_id or
-                            f.id)|string==pedido_edicao.fornecedor_id|string %} selected {% endif %}>
-                            {{ f.nome }}
-                        </option>
-                        {% endfor %}
+                            {% for funcionario in funcionarios %}
+                                <option
+                                    value="{{ funcionario.funcionario_id }}"
+                                    {% if session.get('funcionario_id') == funcionario.funcionario_id %}
+                                        selected
+                                    {% endif %}
+                                >
+                                    {{ funcionario.nome }}
+                                </option>
+                            {% endfor %}
+                        </select>
+                    </div>
 
-                    </select>
+                    <div class="col-md-6">
+                        <label class="form-label">Data da entrada</label>
+                        <input
+                            type="date"
+                            class="form-control"
+                            name="data"
+                            required
+                            value="{% if modo_edicao %}{{ pedido_edicao.data_form }}{% endif %}"
+                        >
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label">Status da entrada</label>
+                        <select
+                            class="form-select"
+                            name="status_pedido"
+                            id="status-pedido"
+                            required
+                        >
+                            <option value="Pendente" {% if modo_edicao and pedido_edicao.status_pedido == 'Pendente' %}selected{% endif %}>Pendente</option>
+                            <option value="Concluído" {% if modo_edicao and pedido_edicao.status_pedido == 'Concluído' %}selected{% endif %}>Concluído</option>
+                        </select>
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label">RFID geral</label>
+                        <input
+                            type="text"
+                            class="form-control"
+                            name="rfid"
+                            id="rfid-geral"
+                            required
+                            value="{% if modo_edicao %}{{ pedido_edicao.rfid or '' }}{% endif %}"
+                            placeholder="Identificação RFID"
+                        >
+                    </div>
+
+                    <div class="col-12">
+                        <label class="form-label">Descrição</label>
+                        <textarea
+                            class="form-control"
+                            name="descricao"
+                            id="descricao"
+                            rows="2"
+                            placeholder="Informações adicionais sobre a entrada"
+                        >{% if modo_edicao %}{{ pedido_edicao.descricao or '' }}{% endif %}</textarea>
+                    </div>
+
                 </div>
-
-
-                <div class="col-md-4">
-                    <label class="form-label">Data de entrada:</label>
-
-                    <input type="date" name="data" class="form-control bg-light"
-                        value="{{ pedido_edicao.data_form if modo_edicao else '' }}" required>
-                </div>
-
-
-                <div class="col-md-4">
-                    <label class="form-label">Status do pedido:</label>
-
-                    <select name="status_pedido" class="form-select bg-light" required>
-
-                        <option value="Pendente" {% if modo_edicao and pedido_edicao.status_pedido|lower=='pendente'
-                            %}selected{% endif %}>
-                            Pendente
-                        </option>
-
-                        <option value="Entregue" {% if modo_edicao and pedido_edicao.status_pedido|lower=='entregue'
-                            %}selected{% endif %}>
-                            Entregue
-                        </option>
-
-                    </select>
-                </div>
-
-
-                <div class="col-md-6">
-                    <label class="form-label">Descrição:</label>
-
-                    <textarea name="descricao" class="form-control bg-light" rows="2"
-                        placeholder="Digite o motivo da entrada...">{{ pedido_edicao.descricao if modo_edicao else '' }}</textarea>
-                </div>
-
-
-                <div class="col-md-3">
-                    <label class="form-label">Funcionário responsável:</label>
-
-                    <select name="funcionario_id" class="form-select bg-light" required>
-
-                        <option value="">Selecione o funcionário...</option>
-
-                        {% for func in funcionarios %}
-                        <option value="{{ func.id or func.funcionario_id }}" {% if modo_edicao and (func.id or
-                            func.funcionario_id)|string==pedido_edicao.funcionario_id|string %} selected {% endif %}>
-                            {{ func.nome }}
-                        </option>
-                        {% endfor %}
-
-                    </select>
-                </div>
-
-
-                <div class="col-md-3">
-                    <label class="form-label">RFID do pedido:</label>
-
-                    <input type="text" name="rfid" id="input-rfid" class="form-control bg-light"
-                        value="{{ pedido_edicao.rfid if modo_edicao else '' }}" required>
-                </div>
-
             </div>
         </div>
 
-
-        <!-- PRODUTOS DA ENTRADA -->
-        <div class="card p-3 shadow-sm">
-
-            <h6 class="section-title mb-2">
+        <!-- PRODUTOS -->
+        <div class="card">
+            <div class="card-header">
                 <i class="bi bi-box-seam"></i>
-                Produtos recebidos
-            </h6>
-
-            <p class="text-muted small mb-3">
-                Selecione um produto já cadastrado, informe os dados da entrada
-                e escolha sua localização no estoque. Você pode adicionar
-                vários produtos ao mesmo pedido.
-            </p>
-
-
-            <div class="row g-3 align-items-end">
-
-                <!-- PRODUTO -->
-                <div class="col-md-6">
-
-                    <label class="form-label">Produto cadastrado:</label>
-
-                    <select id="produto-select" class="form-select bg-light">
-
-                        <option value="">Selecione um produto...</option>
-
-                        {% for produto in produtos %}
-
-                        <option value="{{ produto.produto_id }}" data-nome="{{ produto.nome }}"
-                            data-lote="{{ produto.lote or '' }}" data-rfid="{{ produto.RFID or '' }}"
-                            data-localizacao="{{ produto.localizacao or '' }}">
-
-                            {{ produto.nome }} - ID {{ produto.produto_id }}
-
-                        </option>
-
-
-                        {% endfor %}
-
-                    </select>
-
-                    <input type="hidden" id="produto-id">
-
-                </div>
-
-
-                <!-- NOME DO PRODUTO -->
-                <div class="col-md-6">
-
-                    <label class="form-label">Produto selecionado:</label>
-
-                    <input type="text" id="produto-identificado" class="form-control bg-light"
-                        placeholder="Selecione um produto" readonly>
-
-                </div>
-
-
-                <!-- LOTE -->
-                <div class="col-md-4">
-
-                    <label class="form-label">Lote:</label>
-
-                    <input type="text" id="input-lote" class="form-control bg-light" placeholder="Lote do produto">
-
-                </div>
-
-
-                <!-- RFID DO PRODUTO -->
-                <div class="col-md-4">
-
-                    <label class="form-label">RFID do produto:</label>
-
-                    <input type="text" id="input-rfid-item" class="form-control bg-light"
-                        placeholder="Identificado pelo produto" readonly>
-
-                </div>
-
-
-                <!-- QUANTIDADE -->
-                <div class="col-md-4">
-
-                    <label class="form-label">Quantidade:</label>
-
-                    <input type="number" id="input-qtd" class="form-control bg-light" min="1" step="1"
-                        placeholder="Quantidade">
-
-                </div>
-
-
-                <!-- PREÇO -->
-                <div class="col-md-4">
-
-                    <label class="form-label">Preço de custo unitário:</label>
-
-                    <input type="number" id="input-preco" class="form-control bg-light" min="0" step="0.01"
-                        placeholder="0,00">
-
-                </div>
-
-
-                <!-- LOCAL DE ARMAZENAMENTO -->
-                <div class="col-md-8">
-
-                    <label class="form-label">Local de armazenamento:</label>
-
-                    <select id="input-local" class="form-select bg-light">
-
-                        <option value="">
-                            Selecione a rua e a prateleira...
-                        </option>
-
-                        {% for local in locais %}
-
-                        <option value="{{ local.local_id }}" data-rua="{{ local.rua_cor }}"
-                            data-prateleira="{{ local.prateleira_numero }}">
-
-                            Rua {{ local.rua_cor }} -
-                            Prateleira {{ local.prateleira_numero }}
-
-                        </option>
-
-                        {% endfor %}
-
-                    </select>
-
-                    {% if not locais %}
-
-                    <small class="text-danger">
-                        Nenhum local de armazenamento cadastrado.
-                    </small>
-
-                    {% endif %}
-
-                </div>
-
-
-                <!-- ADICIONAR PRODUTO -->
-                <div class="col-12 text-end">
-
-                    <button type="button" id="btn-adicionar-item" class="btn btn-outline-success rounded-pill px-4">
-
-                        <i class="bi bi-plus-circle"></i>
-                        Adicionar produto
-
-                    </button>
-
-                </div>
-
+                Produtos da entrada
             </div>
 
+            <div class="card-body">
 
-            <hr class="my-3">
+                <div class="row g-3">
 
+                    <div class="col-md-6">
+                        <label class="form-label">Produto</label>
 
-            <!-- LISTA DE PRODUTOS -->
-            <div class="d-flex justify-content-between align-items-center mb-3">
+                        <select
+                            class="form-select"
+                            id="produto-select"
+                        >
+                            <option value="">Selecione um produto</option>
 
-                <h6 class="section-title mb-0">
+                            {% for produto in produtos %}
+                                <option
+                                    value="{{ produto.produto_id }}"
+                                    data-nome="{{ produto.nome }}"
+                                    data-lote="{{ produto.lote or '' }}"
+                                    data-rfid="{{ produto.RFID or '' }}"
+                                >
+                                    {{ produto.nome }}
+                                </option>
+                            {% endfor %}
+                        </select>
+
+                        <input
+                            type="hidden"
+                            id="produto-id"
+                        >
+
+                        <input
+                            type="hidden"
+                            id="produto-identificado"
+                        >
+                    </div>
+
+                    <div class="col-md-3">
+                        <label class="form-label">Lote</label>
+                        <input
+                            type="text"
+                            class="form-control"
+                            id="input-lote"
+                            placeholder="Número do lote"
+                        >
+                    </div>
+
+                    <div class="col-md-3">
+                        <label class="form-label">RFID do produto</label>
+                        <input
+                            type="text"
+                            class="form-control"
+                            id="input-rfid-item"
+                            placeholder="RFID"
+                        >
+                    </div>
+
+                    <div class="col-md-3">
+                        <label class="form-label">Quantidade</label>
+                        <input
+                            type="number"
+                            class="form-control"
+                            id="input-qtd"
+                            min="1"
+                            step="1"
+                            placeholder="Quantidade"
+                        >
+                    </div>
+
+                    <div class="col-md-3">
+                        <label class="form-label">Preço de custo (R$)</label>
+                        <input
+                            type="number"
+                            class="form-control"
+                            id="input-preco"
+                            min="0"
+                            step="0.01"
+                            placeholder="0,00"
+                        >
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label">Local de armazenamento</label>
+
+                        <select
+                            class="form-select"
+                            id="input-local"
+                        >
+                            <option value="">Selecione um local cadastrado</option>
+
+                            {% for local in locais %}
+                                <option value="{{ local.local_id }}">
+                                    Rua {{ local.rua_cor }} - Prateleira {{ local.prateleira_numero }}
+                                </option>
+                            {% endfor %}
+                        </select>
+
+                        <small class="text-muted">
+                            Selecione um local já cadastrado no sistema.
+                        </small>
+                    </div>
+
+                    <div class="col-12 d-flex justify-content-end">
+                        <button
+                            type="button"
+                            class="btn-adicionar"
+                            id="btn-adicionar-item"
+                        >
+                            <i class="bi bi-plus-circle"></i>
+                            Adicionar produto
+                        </button>
+                    </div>
+
+                </div>
+
+                <hr class="my-4">
+
+                <h6 class="fw-bold mb-3">
                     Produtos adicionados
                 </h6>
 
-                <span class="badge bg-secondary" id="contador-itens">
-                    0 produtos
-                </span>
+                <div class="table-responsive">
+                    <table class="table table-bordered table-hover">
+                        <thead>
+                            <tr>
+                                <th>Produto</th>
+                                <th>Lote</th>
+                                <th>RFID</th>
+                                <th>Local</th>
+                                <th>Quantidade</th>
+                                <th>Preço unitário</th>
+                                <th>Subtotal</th>
+                                <th>Ações</th>
+                            </tr>
+                        </thead>
 
-            </div>
+                        <tbody id="lista-itens">
+                            <tr id="linha-vazia">
+                                <td colspan="8" class="mensagem-vazia">
+                                    Nenhum produto adicionado.
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
 
+                <div class="total-container">
+                    <div>Total da entrada</div>
+                    <span id="total-pedido">R$ 0,00</span>
+                </div>
 
-            <div class="table-responsive">
+                <input
+                    type="hidden"
+                    name="itens_json"
+                    id="itens-json"
+                >
 
-                <table class="table table-striped table-hover align-middle">
+                <div class="d-flex justify-content-end gap-2 mt-4">
+                    <a href="{{ url_for('menu_pedidos') }}" class="btn btn-secondary">
+                        <i class="bi bi-arrow-left"></i>
+                        Voltar
+                    </a>
 
-                    <thead>
-                        <tr>
-                            <th>Produto</th>
-                            <th>Quantidade</th>
-                            <th>Preço unitário</th>
-                            <th>Lote</th>
-                            <th>Localização</th>
-                            <th>Ação</th>
-                        </tr>
-                    </thead>
-
-                    <tbody id="lista-itens">
-
-                        <tr>
-                            <td colspan="6" class="text-center text-muted py-4">
-                                Nenhum produto adicionado.
-                            </td>
-                        </tr>
-
-                    </tbody>
-
-                </table>
-
-            </div>
-
-
-            <!-- TOTAL -->
-            <div class="d-flex justify-content-end mt-2">
-
-                <div class="total-box text-end">
-
-                    <small class="text-muted">
-                        Total do pedido
-                    </small>
-
-                    <h4 class="fw-bold mb-0" style="color: #007E83;">
-                        R$ <span id="total-pedido">0,00</span>
-                    </h4>
-
+                    <button type="submit" class="btn-principal">
+                        <i class="bi bi-check-circle"></i>
+                        Salvar entrada
+                    </button>
                 </div>
 
             </div>
-
-
-            <!-- DADOS DOS ITENS PARA O FLASK -->
-            <input type="hidden" name="itens_json" id="itens-json">
-
         </div>
 
-
-        <!-- BOTÕES DO FORMULÁRIO -->
-        <div class="d-flex justify-content-end gap-2 flex-wrap mb-4">
-
-            <a href="{{ url_for('nova_entrada') }}" class="btn btn-outline-danger px-3 rounded-pill shadow-sm">
-
-                <i class="bi bi-x-circle"></i>
-                Cancelar
-
-            </a>
-
-
-            <button type="submit" class="btn btn-success px-4 rounded-pill shadow-sm fw-bold">
-
-                {% if modo_edicao %}
-                <i class="bi bi-save"></i> Salvar alterações
-                {% else %}
-                <i class="bi bi-check-circle"></i> Finalizar entrada
-                {% endif %}
-
-            </button>
-
-        </div>
-
+        {% if modo_edicao %}
+            {% for item in itens_edicao %}
+                <span
+                    class="item-edicao d-none"
+                    data-produto-id="{{ item.produto_id }}"
+                    data-nome="{{ item.nome }}"
+                    data-quantidade="{{ item.quantidade }}"
+                    data-preco="{{ item.preco_custo }}"
+                    data-lote="{{ item.lote or '' }}"
+                    data-rfid="{{ item.rfid or '' }}"
+                    data-local-id="{{ item.local_id or '' }}"
+                    data-localizacao="{% if item.rua_cor %}Rua {{ item.rua_cor }} - Prateleira {{ item.prateleira_numero }}{% endif %}"
+                ></span>
+            {% endfor %}
+        {% endif %}
     </form>
 
-
-    <!-- HISTÓRICO DE ENTRADAS -->
-    {% if not modo_edicao %}
-    <div class="card shadow-sm border-0 mt-3">
-
-        <div class="card-header bg-white py-3">
-
-            <h5 class="mb-0 section-title">
-                <i class="bi bi-clock-history"></i>
-                Histórico de pedidos de entrada
-            </h5>
-
+    <!-- HISTÓRICO -->
+    <div class="card">
+        <div class="card-header">
+            <i class="bi bi-clock-history"></i>
+            Histórico de entradas
         </div>
-
 
         <div class="card-body">
 
             <div class="table-responsive">
-
-                <table class="table table-hover align-middle">
-
+                <table class="table table-hover table-bordered">
                     <thead>
                         <tr>
-                            <th>ID pedido</th>
+                            <th>ID</th>
+                            <th>Data</th>
                             <th>Fornecedor</th>
-                            <th>IDs dos produtos</th>
-                            <th>Valor total</th>
-                            <th>Lotes</th>
+                            <th>Funcionário</th>
+                            <th>Itens</th>
                             <th>Status</th>
-                            <th>Ações</th>
+                            <th>Descrição</th>
                         </tr>
                     </thead>
 
-
                     <tbody>
+                        {% for entrada in historico_entrada %}
+                            <tr>
+                                <td>{{ entrada.pedido_entrada_id }}</td>
 
-                        {% for pedido in historico_entrada %}
+                                <td>
+                                    {{ entrada.data_hora }}
+                                </td>
 
-                        <tr>
+                                <td>
+                                    {{ entrada.fornecedor or 'Não informado' }}
+                                </td>
 
-                            <td>
-                                #{{ pedido.pedido_entrada_id }}
-                            </td>
+                                <td>
+                                    {{ entrada.funcionario or 'Não informado' }}
+                                </td>
 
+                                <td>
+                                    {{ entrada.total_itens or 0 }}
+                                </td>
 
-                            <td>
-                                {{ pedido.fornecedor or 'Não informado' }}
-                            </td>
+                                <td>
+                                    {% if entrada.status_pedido == 'Concluído' %}
+                                        <span class="badge bg-success badge-status">
+                                            Concluído
+                                        </span>
+                                    {% elif entrada.status_pedido == 'Pendente' %}
+                                        <span class="badge bg-warning text-dark badge-status">
+                                            Pendente
+                                        </span>
+                                    {% else %}
+                                        <span class="badge bg-info text-dark badge-status">
+                                            {{ entrada.status_pedido }}
+                                        </span>
+                                    {% endif %}
+                                </td>
 
-
-                            <td>
-                                {{ pedido.produtos_ids or 'Sem produtos' }}
-                            </td>
-
-
-                            <td class="fw-semibold">
-                                R$ {{ "%.2f"|format(pedido.valor_total|float) }}
-                            </td>
-
-
-                            <td>
-                                {{ pedido.lotes or 'Não informado' }}
-                            </td>
-
-
-                            <td>
-
-                                {% if pedido.status_pedido|lower == 'entregue' %}
-
-                                <span class="badge bg-success">
-                                    Entregue
-                                </span>
-
-                                {% else %}
-
-                                <span class="badge bg-warning text-dark">
-                                    Pendente
-                                </span>
-
-                                {% endif %}
-
-                            </td>
-
-
-                            <td>
-
-                                <div class="d-flex gap-2 flex-wrap">
-
-                                    <!-- EDITAR -->
-                                    <a href="{{ url_for('editar_entrada', pedido_id=pedido.pedido_entrada_id) }}"
-                                        class="btn btn-sm btn-outline-primary">
-
-                                        <i class="bi bi-pencil-square"></i> Editar
-
-                                    </a>
-
-                                    <!-- EXCLUIR -->
-                                    <form action="{{ url_for('excluir_entrada', pedido_id=pedido.pedido_entrada_id) }}"
-                                        method="POST"
-                                        onsubmit="return confirm('Tem certeza que deseja excluir este pedido?');">
-
-                                        <button type="submit" class="btn btn-sm btn-outline-danger">
-
-                                            <i class="bi bi-trash"></i> Excluir
-
-                                        </button>
-
-                                    </form>
-
-                                </div>
-
-                            </td>
-
-                        </tr>
-
+                                <td>
+                                    {{ entrada.descricao or '-' }}
+                                </td>
+                            </tr>
                         {% else %}
-
-                        <tr>
-
-                            <td colspan="7" class="text-center text-muted py-4">
-                                Nenhum pedido de entrada cadastrado.
-                            </td>
-
-                        </tr>
-
+                            <tr>
+                                <td colspan="7" class="mensagem-vazia">
+                                    Nenhuma entrada cadastrada.
+                                </td>
+                            </tr>
                         {% endfor %}
-
                     </tbody>
-
                 </table>
-
             </div>
 
         </div>
-
     </div>
-    {% endif %}
 
 </div>
 
-
-<!-- DADOS DOS PRODUTOS PARA EDIÇÃO -->
-<div id="itens-edicao" style="display: none;">
-
-    {% if modo_edicao %}
-
-    {% for item in itens_edicao %}
-
-    <div class="item-edicao" data-produto-id="{{ item.produto_id }}" data-nome="{{ item.nome }}"
-        data-quantidade="{{ item.quantidade }}" data-preco="{{ item.preco_custo }}" data-lote="{{ item.lote }}"
-        data-rfid="{{ item.rfid }}" data-local-id="{{ item.local_id }}" data-rua="{{ item.rua_cor }}"
-        data-prateleira="{{ item.prateleira_numero }}">
-    </div>
-
-    {% endfor %}
-
-    {% endif %}
-
-</div>
-
-
-<!-- JAVASCRIPT -->
 <script>
-    document.addEventListener("DOMContentLoaded", function () {
+document.addEventListener("DOMContentLoaded", function () {
 
-        const formulario = document.getElementById("form-entrada");
+    const formulario = document.getElementById("form-entrada");
 
-        const produtoSelect = document.getElementById("produto-select");
-        const produtoId = document.getElementById("produto-id");
-        const produtoNome = document.getElementById("produto-identificado");
+    const produtoSelect = document.getElementById("produto-select");
+    const produtoId = document.getElementById("produto-id");
+    const produtoNome = document.getElementById("produto-identificado");
 
-        const lote = document.getElementById("input-lote");
-        const quantidade = document.getElementById("input-qtd");
-        const preco = document.getElementById("input-preco");
-        const rfidItem = document.getElementById("input-rfid-item");
-        const localSelect = document.getElementById("input-local");
+    const lote = document.getElementById("input-lote");
+    const quantidade = document.getElementById("input-qtd");
+    const preco = document.getElementById("input-preco");
+    const rfidItem = document.getElementById("input-rfid-item");
+    const localSelect = document.getElementById("input-local");
 
-        const botaoAdicionar = document.getElementById("btn-adicionar-item");
-        const lista = document.getElementById("lista-itens");
-        const campoItens = document.getElementById("itens-json");
-        const totalPedido = document.getElementById("total-pedido");
-        const contadorItens = document.getElementById("contador-itens");
+    const botaoAdicionar = document.getElementById("btn-adicionar-item");
+    const lista = document.getElementById("lista-itens");
+    const campoItens = document.getElementById("itens-json");
+    const totalPedido = document.getElementById("total-pedido");
 
-        let itens = [];
-        let indiceEdicao = null;
+    let itens = [];
+    let indiceEdicao = null;
 
+    // Carrega os produtos selecionados anteriormente, caso existam.
+    const dadosEdicao = document.querySelectorAll(".item-edicao");
 
-        // CARREGAR ITENS EXISTENTES NA EDIÇÃO
-        const elementosEdicao = document.querySelectorAll("#itens-edicao .item-edicao");
+    dadosEdicao.forEach(function (elemento) {
+        const localId = elemento.dataset.localId || "";
 
-        elementosEdicao.forEach(function (elemento) {
-
-            itens.push({
-                produto_id: Number(elemento.dataset.produtoId),
-                nome: elemento.dataset.nome || "",
-                quantidade: Number(elemento.dataset.quantidade),
-                preco_custo: Number(elemento.dataset.preco),
-                lote: elemento.dataset.lote || "",
-                rfid: elemento.dataset.rfid || "",
-                local_id: Number(elemento.dataset.localId),
-                rua: elemento.dataset.rua || "",
-                prateleira: Number(elemento.dataset.prateleira)
-            });
-
+        itens.push({
+            produto_id: Number(elemento.dataset.produtoId),
+            nome: elemento.dataset.nome || "",
+            quantidade: Number(elemento.dataset.quantidade),
+            preco_custo: Number(elemento.dataset.preco || 0),
+            lote: elemento.dataset.lote || "",
+            rfid: elemento.dataset.rfid || "",
+            local_id: Number(localId),
+            localizacao: elemento.dataset.localizacao || ""
         });
+    });
 
+    function limparCampos() {
+        produtoSelect.value = "";
+        produtoId.value = "";
+        produtoNome.value = "";
+        lote.value = "";
+        quantidade.value = "";
+        preco.value = "";
+        rfidItem.value = "";
+        localSelect.value = "";
+        indiceEdicao = null;
 
-        // VERIFICAR ELEMENTOS
-        if (
-            !formulario ||
-            !produtoSelect ||
-            !produtoId ||
-            !produtoNome ||
-            !lote ||
-            !quantidade ||
-            !preco ||
-            !rfidItem ||
-            !localSelect ||
-            !botaoAdicionar ||
-            !lista ||
-            !campoItens ||
-            !totalPedido ||
-            !contadorItens
-        ) {
+        botaoAdicionar.innerHTML =
+            '<i class="bi bi-plus-circle"></i> Adicionar produto';
+    }
 
-            console.error("Um ou mais elementos do formulário não foram encontrados.");
+    function preencherCampos(item, indice) {
+        produtoSelect.value = String(item.produto_id);
+        produtoId.value = item.produto_id;
+        produtoNome.value = item.nome;
+        lote.value = item.lote;
+        quantidade.value = item.quantidade;
+        preco.value = item.preco_custo;
+        rfidItem.value = item.rfid || "";
+        localSelect.value = String(item.local_id || "");
+
+        indiceEdicao = indice;
+
+        botaoAdicionar.innerHTML =
+            '<i class="bi bi-pencil"></i> Atualizar produto';
+
+        produtoSelect.scrollIntoView({
+            behavior: "smooth",
+            block: "center"
+        });
+    }
+
+    function atualizarLista() {
+        lista.innerHTML = "";
+
+        if (itens.length === 0) {
+            lista.innerHTML = `
+                <tr>
+                    <td colspan="8" class="mensagem-vazia">
+                        Nenhum produto adicionado.
+                    </td>
+                </tr>
+            `;
+
+            totalPedido.textContent = "R$ 0,00";
+            campoItens.value = "[]";
             return;
-
         }
 
+        let total = 0;
 
-        // SELECIONAR PRODUTO
-        produtoSelect.addEventListener("change", function () {
+        itens.forEach(function (item, indice) {
+            const subtotal = item.quantidade * item.preco_custo;
+            total += subtotal;
 
-            const opcao = produtoSelect.options[produtoSelect.selectedIndex];
+            const linha = document.createElement("tr");
 
-            if (!produtoSelect.value) {
+            const valores = [
+                item.nome,
+                item.lote,
+                item.rfid || "-",
+                item.localizacao,
+                item.quantidade,
+                formatarMoeda(item.preco_custo),
+                formatarMoeda(subtotal)
+            ];
 
-                produtoId.value = "";
-                produtoNome.value = "";
-                lote.value = "";
-                rfidItem.value = "";
-                localSelect.value = "";
-
-                return;
-            }
-
-            produtoId.value = produtoSelect.value;
-            produtoNome.value = opcao.dataset.nome || "";
-            lote.value = opcao.dataset.lote || "";
-            rfidItem.value = opcao.dataset.rfid || "";
-
-            // Localização cadastrada no produto
-            const localizacaoProduto = (opcao.dataset.localizacao || "").trim();
-
-            // Procura o local correspondente na lista de armazenamento
-            const opcaoLocal = Array.from(localSelect.options).find(function (local) {
-
-                const nomeLocal =
-                    `${local.dataset.rua || ''} - Prateleira ${local.dataset.prateleira || ''}`;
-
-                return nomeLocal.trim().toLowerCase() ===
-                    localizacaoProduto.toLowerCase();
-
+            valores.forEach(function (valor) {
+                const celula = document.createElement("td");
+                celula.textContent = valor;
+                linha.appendChild(celula);
             });
 
-            if (opcaoLocal) {
-                localSelect.value = opcaoLocal.value;
-            } else {
-                localSelect.value = "";
+            const celulaAcoes = document.createElement("td");
+            celulaAcoes.className = "acoes-tabela";
 
-                if (localizacaoProduto) {
-                    console.warn(
-                        "Localização do produto não encontrada na tabela de armazenamento:",
-                        localizacaoProduto
-                    );
+            const botaoEditar = document.createElement("button");
+            botaoEditar.type = "button";
+            botaoEditar.className = "btn btn-sm btn-warning me-1";
+            botaoEditar.innerHTML = '<i class="bi bi-pencil"></i>';
+            botaoEditar.title = "Editar produto";
+
+            botaoEditar.addEventListener("click", function () {
+                preencherCampos(item, indice);
+            });
+
+            const botaoRemover = document.createElement("button");
+            botaoRemover.type = "button";
+            botaoRemover.className = "btn btn-sm btn-danger";
+            botaoRemover.innerHTML = '<i class="bi bi-trash"></i>';
+            botaoRemover.title = "Remover produto";
+
+            botaoRemover.addEventListener("click", function () {
+                if (indiceEdicao === indice) {
+                    limparCampos();
                 }
-            }
 
+                itens.splice(indice, 1);
+                atualizarLista();
+            });
+
+            celulaAcoes.appendChild(botaoEditar);
+            celulaAcoes.appendChild(botaoRemover);
+            linha.appendChild(celulaAcoes);
+
+            lista.appendChild(linha);
         });
 
+        totalPedido.textContent = formatarMoeda(total);
+        campoItens.value = JSON.stringify(itens);
+    }
 
-        // LIMPAR CAMPOS
-        function limparCampos() {
+    function formatarMoeda(valor) {
+        return Number(valor).toLocaleString("pt-BR", {
+            style: "currency",
+            currency: "BRL"
+        });
+    }
 
-            produtoSelect.value = "";
+    produtoSelect.addEventListener("change", function () {
+        const opcao = produtoSelect.options[produtoSelect.selectedIndex];
+
+        if (!produtoSelect.value) {
             produtoId.value = "";
             produtoNome.value = "";
             lote.value = "";
-            quantidade.value = "";
-            preco.value = "";
             rfidItem.value = "";
-            localSelect.value = "";
-
-            indiceEdicao = null;
-
-            botaoAdicionar.innerHTML =
-                '<i class="bi bi-plus-circle"></i> Adicionar produto';
-
+            return;
         }
 
-
-        // PREENCHER CAMPOS PARA EDITAR UM PRODUTO
-        function preencherCampos(indice) {
-
-            const item = itens[indice];
-
-            produtoSelect.value = String(item.produto_id);
-
-            // Dispara a identificação automática do produto
-            produtoSelect.dispatchEvent(new Event("change"));
-
-            produtoId.value = item.produto_id;
-            produtoNome.value = item.nome;
-            lote.value = item.lote;
-            quantidade.value = item.quantidade;
-            preco.value = item.preco_custo;
-            rfidItem.value = item.rfid;
-
-            localSelect.value = String(item.local_id);
-
-            indiceEdicao = indice;
-
-            botaoAdicionar.innerHTML =
-                '<i class="bi bi-check-circle"></i> Atualizar produto';
-
-            quantidade.focus();
-
-        }
-
-
-        // ATUALIZAR TABELA
-        function atualizarTabela() {
-
-            lista.innerHTML = "";
-
-            if (itens.length === 0) {
-
-                lista.innerHTML = `
-                    <tr>
-                        <td colspan="6" class="text-center text-muted py-4">
-                            Nenhum produto adicionado.
-                        </td>
-                    </tr>
-                `;
-
-            }
-
-
-            itens.forEach((item, indice) => {
-
-                const linha = document.createElement("tr");
-
-                const valores = [
-                    item.nome,
-                    item.quantidade,
-                    "R$ " + item.preco_custo.toFixed(2),
-                    item.lote,
-                    item.rua + " - Prateleira " + item.prateleira
-                ];
-
-                valores.forEach(valor => {
-
-                    const coluna = document.createElement("td");
-
-                    coluna.textContent = valor;
-
-                    linha.appendChild(coluna);
-
-                });
-
-
-                // COLUNA DE AÇÕES
-                const colunaAcao = document.createElement("td");
-
-                const grupoBotoes = document.createElement("div");
-                grupoBotoes.className = "d-flex gap-1";
-
-
-                // BOTÃO EDITAR
-                const botaoEditar = document.createElement("button");
-
-                botaoEditar.type = "button";
-                botaoEditar.className = "btn btn-sm btn-outline-primary";
-                botaoEditar.innerHTML =
-                    '<i class="bi bi-pencil-square"></i> Editar';
-
-                botaoEditar.addEventListener("click", function () {
-
-                    preencherCampos(indice);
-
-                });
-
-
-                // BOTÃO REMOVER
-                const botaoRemover = document.createElement("button");
-
-                botaoRemover.type = "button";
-                botaoRemover.className = "btn btn-sm btn-outline-danger";
-                botaoRemover.innerHTML =
-                    '<i class="bi bi-trash"></i> Remover';
-
-                botaoRemover.addEventListener("click", function () {
-
-                    if (!confirm("Deseja remover este produto da entrada?")) {
-                        return;
-                    }
-
-                    itens.splice(indice, 1);
-
-                    // Ajusta o índice caso outro item estivesse em edição
-                    if (indiceEdicao === indice) {
-
-                        limparCampos();
-
-                    } else if (indiceEdicao !== null && indice < indiceEdicao) {
-
-                        indiceEdicao--;
-
-                    }
-
-                    atualizarTabela();
-
-                });
-
-
-                grupoBotoes.appendChild(botaoEditar);
-                grupoBotoes.appendChild(botaoRemover);
-
-                colunaAcao.appendChild(grupoBotoes);
-
-                linha.appendChild(colunaAcao);
-
-                lista.appendChild(linha);
-
-            });
-
-
-            // CALCULAR TOTAL
-            const total = itens.reduce((soma, item) => {
-
-                return soma + (item.quantidade * item.preco_custo);
-
-            }, 0);
-
-            totalPedido.textContent = total.toLocaleString("pt-BR", {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2
-            });
-
-
-            // ATUALIZAR CONTADOR
-            contadorItens.textContent =
-                itens.length + (itens.length === 1 ? " produto" : " produtos");
-
-
-            // ATUALIZAR DADOS PARA O FLASK
-            campoItens.value = JSON.stringify(itens);
-
-        }
-
-
-        // ADICIONAR OU ATUALIZAR PRODUTO
-        botaoAdicionar.addEventListener("click", function () {
-
-            const opcaoLocal = localSelect.options[localSelect.selectedIndex];
-
-
-            // VALIDAR PRODUTO
-            if (!produtoSelect.value || !produtoId.value) {
-
-                alert("Selecione um produto cadastrado.");
-                produtoSelect.focus();
-
-                return;
-
-            }
-
-
-            // VALIDAR CAMPOS
-            if (
-                !quantidade.value ||
-                preco.value === "" ||
-                !lote.value.trim() ||
-                !localSelect.value
-            ) {
-
-                alert("Preencha a quantidade, o preço, o lote e o local de armazenamento.");
-
-                return;
-
-            }
-
-
-            const item = {
-
-                produto_id: Number(produtoId.value),
-
-                nome: produtoNome.value,
-
-                quantidade: Number(quantidade.value),
-
-                preco_custo: Number(preco.value),
-
-                lote: lote.value.trim(),
-
-                rfid: rfidItem.value.trim(),
-
-                local_id: Number(localSelect.value),
-
-                rua: opcaoLocal.dataset.rua,
-
-                prateleira: Number(opcaoLocal.dataset.prateleira)
-
-            };
-
-
-            // VALIDAR VALORES
-            if (
-                !Number.isInteger(item.quantidade) ||
-                item.quantidade <= 0 ||
-                !Number.isFinite(item.preco_custo) ||
-                item.preco_custo < 0 ||
-                !item.rua ||
-                !Number.isInteger(item.local_id) ||
-                item.local_id <= 0 ||
-                !Number.isInteger(item.prateleira) ||
-                item.prateleira <= 0
-            ) {
-
-                alert("Confira a quantidade, o preço e o local de armazenamento.");
-
-                return;
-
-            }
-
-
-            // VERIFICAR DUPLICIDADE
-            const duplicado = itens.some((existente, indice) => {
-
-                if (indice === indiceEdicao) {
-                    return false;
-                }
-
-                return (
-                    existente.produto_id === item.produto_id &&
-                    existente.lote === item.lote &&
-                    existente.local_id === item.local_id
-                );
-
-            });
-
-            if (duplicado) {
-
-                alert("Este produto, lote e local já foram adicionados.");
-
-                return;
-
-            }
-
-
-            // ATUALIZAR OU ADICIONAR
-            if (indiceEdicao !== null) {
-
-                itens[indiceEdicao] = item;
-
-            } else {
-
-                itens.push(item);
-
-            }
-
-            atualizarTabela();
-
-            limparCampos();
-
-        });
-
-
-        // VALIDAR ENVIO DO FORMULÁRIO
-        formulario.addEventListener("submit", function (evento) {
-
-            if (itens.length === 0) {
-
-                evento.preventDefault();
-
-                alert("Adicione pelo menos um produto à entrada.");
-
-                return;
-
-            }
-
-
-            // Evita salvar enquanto um produto está sendo editado nos campos
-            if (indiceEdicao !== null) {
-
-                evento.preventDefault();
-
-                alert("Clique em 'Atualizar produto' antes de salvar o pedido.");
-
-                return;
-
-            }
-
-            campoItens.value = JSON.stringify(itens);
-
-        });
-
-
-        // INICIAR TABELA
-        atualizarTabela();
-
+        produtoId.value = produtoSelect.value;
+        produtoNome.value = opcao.dataset.nome || "";
+        lote.value = opcao.dataset.lote || "";
+        rfidItem.value = opcao.dataset.rfid || "";
     });
+
+    botaoAdicionar.addEventListener("click", function () {
+
+        const produtoSelecionado = produtoSelect.value;
+        const opcaoLocal = localSelect.options[localSelect.selectedIndex];
+
+        const quantidadeValor = Number(quantidade.value);
+        const precoValor = Number(preco.value);
+
+        if (!produtoSelecionado) {
+            alert("Selecione um produto.");
+            produtoSelect.focus();
+            return;
+        }
+
+        if (!localSelect.value) {
+            alert("Selecione um local de armazenamento.");
+            localSelect.focus();
+            return;
+        }
+
+        if (!lote.value.trim()) {
+            alert("Informe o lote do produto.");
+            lote.focus();
+            return;
+        }
+
+        if (!quantidade.value || quantidadeValor <= 0) {
+            alert("Informe uma quantidade válida.");
+            quantidade.focus();
+            return;
+        }
+
+        if (preco.value === "" || precoValor < 0 || !Number.isFinite(precoValor)) {
+            alert("Informe um preço de custo válido.");
+            preco.focus();
+            return;
+        }
+
+        const novoItem = {
+            produto_id: Number(produtoSelecionado),
+            nome: produtoNome.value,
+            quantidade: quantidadeValor,
+            preco_custo: precoValor,
+            lote: lote.value.trim(),
+            rfid: rfidItem.value.trim(),
+            local_id: Number(localSelect.value),
+            localizacao: opcaoLocal.text.trim()
+        };
+
+        const duplicado = itens.some(function (item, indice) {
+            return (
+                indice !== indiceEdicao &&
+                item.produto_id === novoItem.produto_id &&
+                item.lote === novoItem.lote &&
+                Number(item.local_id) === novoItem.local_id
+            );
+        });
+
+        if (duplicado) {
+            alert("Esse produto, lote e local já foram adicionados.");
+            return;
+        }
+
+        if (indiceEdicao !== null) {
+            itens[indiceEdicao] = novoItem;
+        } else {
+            itens.push(novoItem);
+        }
+
+        atualizarLista();
+        limparCampos();
+    });
+
+    formulario.addEventListener("submit", function (evento) {
+
+        if (itens.length === 0) {
+            evento.preventDefault();
+            alert("Adicione pelo menos um produto à entrada.");
+            return;
+        }
+
+        if (indiceEdicao !== null) {
+            evento.preventDefault();
+            alert("Atualize ou cancele a edição do produto antes de salvar.");
+            return;
+        }
+
+        const fornecedor = document.getElementById("fornecedor").value;
+        const funcionario = document.getElementById("funcionario").value;
+
+        if (!fornecedor) {
+            evento.preventDefault();
+            alert("Selecione um fornecedor.");
+            return;
+        }
+
+        if (!funcionario) {
+            evento.preventDefault();
+            alert("Selecione o funcionário responsável.");
+            return;
+        }
+
+        campoItens.value = JSON.stringify(itens);
+    });
+
+    atualizarLista();
+
+});
 </script>
 
 {% endblock %}
